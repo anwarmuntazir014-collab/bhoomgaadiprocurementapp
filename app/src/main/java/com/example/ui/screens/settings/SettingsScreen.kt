@@ -1,7 +1,5 @@
 package com.example.ui.screens.settings
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,11 +11,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -27,6 +26,7 @@ import com.example.domain.model.RecordStatus
 import com.example.domain.model.UserRole
 import com.example.pdf.BillPdfGenerator
 import com.example.sync.DriveService
+import com.example.sync.PeriodicDriveSyncWorker
 import com.example.ui.components.*
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.screens.auth.AuthViewModel
@@ -57,12 +57,16 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val tabs = if (isAdmin) listOf("General", "Users & PINs", "Master Data") else listOf("General")
+    val tabs = if (isAdmin) {
+        listOf(strings.tabGeneral, strings.tabUsers, strings.tabProducts)
+    } else {
+        listOf(strings.tabGeneral)
+    }
     var selectedTab by remember { mutableIntStateOf(0) }
 
     BhoomgaadiScaffold(
         title = strings.settings,
-        subtitle = "${currentUser.displayName} (${currentUser.role.label})",
+        subtitle = "${currentUser.displayName} (${currentUser.role.labelFor(language)})",
         onBack = onBack,
         snackbarHostState = snackbarHostState
     ) { padding ->
@@ -105,7 +109,7 @@ fun SettingsScreen(
                         onSetLanguage = authViewModel::setLanguage,
                         onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                     )
-                    1 -> UsersAndPinsTab(
+                    1 -> UsersAndPasswordsTab(
                         currentUser = currentUser,
                         users = allUsers,
                         authViewModel = authViewModel,
@@ -136,6 +140,8 @@ private fun GeneralSettingsTab(
     onMessage: (String) -> Unit
 ) {
     val prefs = viewModel.prefs
+    val strings = LocalAppStrings.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var deviceCode by remember { mutableStateOf(prefs.deviceCode) }
     var seasonYear by remember { mutableStateOf(prefs.procurementYear.toString()) }
@@ -145,11 +151,12 @@ private fun GeneralSettingsTab(
     var driveSyncSecret by remember { mutableStateOf(prefs.driveSyncSecret) }
     var driveFolderId by remember { mutableStateOf(prefs.driveRootFolderId) }
     var autoDrive by remember { mutableStateOf(prefs.autoQueueDriveUpload) }
+    var periodicSync by remember { mutableStateOf(prefs.periodicDriveSyncEnabled) }
     var testingDrive by remember { mutableStateOf(false) }
     var testStatusMessage by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     // Language Selection Card
-    SectionCard(title = "App Language / भाषा") {
+    SectionCard(title = strings.appLanguageSection) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             FilterChip(
                 selected = language == AppLanguage.ENGLISH,
@@ -157,6 +164,7 @@ private fun GeneralSettingsTab(
                 label = { Text("English (EN)") },
                 modifier = Modifier
                     .weight(1f)
+                    .heightIn(min = 48.dp)
                     .testTag("settings_lang_en")
             )
             FilterChip(
@@ -165,30 +173,25 @@ private fun GeneralSettingsTab(
                 label = { Text("हिन्दी (Hindi)") },
                 modifier = Modifier
                     .weight(1f)
+                    .heightIn(min = 48.dp)
                     .testTag("settings_lang_hi")
             )
         }
     }
 
-    // Printer & Offline PDF Storage Card matching Layout 3 Screen 10
-    SectionCard(title = "Offline PDF Storage") {
-        InfoRow("PDF File Location", BillPdfGenerator.PUBLIC_FOLDER_DISPLAY, boldValue = true)
-        InfoRow("PDF File Name Format", "<BillNo>.pdf (e.g. ${prefs.nextBillNumberPreview()}.pdf)", monoValue = true)
-        Text(
-            text = "All finalized and revised bills are automatically saved in the device Documents folder so they can be viewed offline in the phone's Files app.",
-            style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary,
-            modifier = Modifier.padding(top = 6.dp)
-        )
+    // Offline PDF Storage Card
+    SectionCard(title = strings.offlinePdfStorage) {
+        InfoRow(strings.pdfLocationLabel, BillPdfGenerator.PUBLIC_FOLDER_DISPLAY, boldValue = true)
+        InfoRow(strings.pdfFormatLabel, "<BillNo>.pdf (${prefs.nextBillNumberPreview()}.pdf)", monoValue = true)
     }
 
     // Center & Billing Settings
-    SectionCard(title = "Center, Billing & Drive Auto-Sync") {
+    SectionCard(title = strings.centerAndDriveTitle) {
         OutlinedTextField(
             value = deviceCode,
             onValueChange = { if (isAdmin) deviceCode = it.uppercase().take(12) },
             readOnly = !isAdmin,
-            label = { Text("Device / Center Code Prefix") },
+            label = { Text(strings.deviceCodeLabel) },
             singleLine = true,
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier.fillMaxWidth()
@@ -199,7 +202,7 @@ private fun GeneralSettingsTab(
                 value = seasonYear,
                 onValueChange = { if (isAdmin) seasonYear = it.filter { c -> c.isDigit() }.take(4) },
                 readOnly = !isAdmin,
-                label = { Text("Procurement Year") },
+                label = { Text(strings.procurementYearLabel) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 shape = RoundedCornerShape(10.dp),
@@ -209,7 +212,7 @@ private fun GeneralSettingsTab(
                 value = membershipFee,
                 onValueChange = { if (isAdmin) membershipFee = it.filter { c -> c.isDigit() }.take(6) },
                 readOnly = !isAdmin,
-                label = { Text("Membership Fee (₹)") },
+                label = { Text("${strings.membershipFeeLabel} (₹)") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 shape = RoundedCornerShape(10.dp),
@@ -221,7 +224,7 @@ private fun GeneralSettingsTab(
             value = signatory,
             onValueChange = { if (isAdmin) signatory = it },
             readOnly = !isAdmin,
-            label = { Text("Authorized Signatory Name") },
+            label = { Text(strings.authorizedSignatory) },
             singleLine = true,
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier.fillMaxWidth()
@@ -235,19 +238,39 @@ private fun GeneralSettingsTab(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("Permanent Google Drive Auto-Sync", fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen)
+            Text(strings.permanentDriveTitle, fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen, modifier = Modifier.weight(1f))
             StatusPill(
-                text = if (prefs.isDriveConfigured) "Configured" else "Not Set",
+                text = if (prefs.isDriveConfigured) strings.configuredLabel else strings.notSetLabel,
                 bgColor = if (prefs.isDriveConfigured) BhoomgaadiLightGreen else SurfaceSubtle,
                 fgColor = if (prefs.isDriveConfigured) BhoomgaadiDarkGreen else TextSecondary
             )
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Uses your permanent Google Apps Script Web App URL — never expires and works across one shared Gmail or separate officer accounts.",
+            text = strings.permanentDriveSubtitle,
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )
+        Spacer(Modifier.height(8.dp))
+
+        val lastSyncText = if (prefs.lastAutoSyncTimestamp > 0L) {
+            "${formatDateTime(prefs.lastAutoSyncTimestamp)} • ${prefs.lastAutoSyncSummary}"
+        } else {
+            strings.neverSynced
+        }
+        Surface(color = SurfaceSubtle, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Filled.Sync, contentDescription = null, tint = BhoomgaadiDarkGreen, modifier = Modifier.size(18.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(strings.lastAutoSyncLabel, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                    Text(lastSyncText, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
         Spacer(Modifier.height(8.dp))
 
         if (isAdmin) {
@@ -257,7 +280,7 @@ private fun GeneralSettingsTab(
                     driveWebhookUrl = it.trim()
                     testStatusMessage = null
                 },
-                label = { Text("Apps Script Web App URL (https://script.google.com/.../exec)") },
+                label = { Text(strings.webhookUrlLabel) },
                 singleLine = true,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
@@ -271,7 +294,7 @@ private fun GeneralSettingsTab(
                     driveSyncSecret = it.trim()
                     testStatusMessage = null
                 },
-                label = { Text("Sync Secret Key (matches SYNC_SECRET in script)") },
+                label = { Text(strings.syncSecretLabel) },
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
                 shape = RoundedCornerShape(10.dp),
@@ -283,7 +306,7 @@ private fun GeneralSettingsTab(
             OutlinedTextField(
                 value = driveFolderId,
                 onValueChange = { driveFolderId = it.trim() },
-                label = { Text("Drive Root Folder ID (Optional override)") },
+                label = { Text(strings.driveFolderIdOptional) },
                 singleLine = true,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
@@ -316,7 +339,7 @@ private fun GeneralSettingsTab(
             ) {
                 Icon(Icons.Filled.CloudDone, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(if (testingDrive) "Testing Connection..." else "Test Drive Connection")
+                Text(if (testingDrive) strings.testingConnection else strings.testConnection)
             }
 
             testStatusMessage?.let { (ok, msg) ->
@@ -344,8 +367,8 @@ private fun GeneralSettingsTab(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Auto Upload Bill PDFs", fontWeight = FontWeight.SemiBold)
-                Text("Automatically sync when internet is available", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                Text(strings.autoUploadPdfsTitle, fontWeight = FontWeight.SemiBold)
+                Text(strings.autoUploadPdfsSubtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             }
             Switch(
                 checked = autoDrive,
@@ -354,10 +377,27 @@ private fun GeneralSettingsTab(
             )
         }
 
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(strings.autoSync30mTitle, fontWeight = FontWeight.SemiBold)
+                Text(strings.autoSync30mSubtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            }
+            Switch(
+                checked = periodicSync,
+                enabled = isAdmin,
+                onCheckedChange = { periodicSync = it }
+            )
+        }
+
         if (isAdmin) {
             Spacer(Modifier.height(12.dp))
             FieldActionButton(
-                text = "Save Settings",
+                text = strings.saveSettings,
                 icon = Icons.Filled.Save,
                 color = BhoomgaadiDarkGreen,
                 testTag = "settings_save_general_btn",
@@ -373,20 +413,22 @@ private fun GeneralSettingsTab(
                     viewModel.saveCenterSettings(
                         deviceCode = deviceCode.ifBlank { "DNT-KTK" },
                         procurementYear = seasonYear.toIntOrNull() ?: 2026,
-                        authorizedSignatory = signatory.ifBlank { "Authorized Signatory" },
+                        authorizedSignatory = signatory.ifBlank { strings.authorizedSignatory },
                         membershipFeeInr = membershipFee.toDoubleOrNull() ?: 1100.0,
                         driveWebhookUrl = driveWebhookUrl,
                         driveSyncSecret = driveSyncSecret,
                         driveFolderId = driveFolderId,
-                        autoQueueDrive = autoDrive
+                        autoQueueDrive = autoDrive,
+                        periodicSyncEnabled = periodicSync
                     )
-                    onMessage("Settings saved successfully.")
+                    PeriodicDriveSyncWorker.schedule(context)
+                    onMessage(strings.settingsSaved)
                 }
             )
         } else {
             Spacer(Modifier.height(8.dp))
             Text(
-                "Only Admin can view or modify Center, Membership Fee, and Drive Sync credentials.",
+                strings.adminOnlySettingsNote,
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
@@ -394,44 +436,53 @@ private fun GeneralSettingsTab(
     }
 
     // About App Card
-    SectionCard(title = "About App") {
-        InfoRow("Application", "Bhoomgaadi Farmer Procurement")
-        InfoRow("Version", "2.0.0 (Offline SQLite)")
-        InfoRow("Bill Edit Policy", "Officer: Same Day • Admin: Anytime (Audited)")
+    SectionCard(title = strings.aboutAppTitle) {
+        InfoRow(strings.brandName, strings.brandSubtitle)
+        InfoRow(strings.versionLabel, "3.0.0")
     }
 }
 
 @Composable
-private fun UsersAndPinsTab(
+private fun UsersAndPasswordsTab(
     currentUser: UserEntity,
     users: List<UserEntity>,
     authViewModel: AuthViewModel,
     onMessage: (String) -> Unit
 ) {
-    var newUsername by remember { mutableStateOf("") }
+    val strings = LocalAppStrings.current
+    val language = strings.language
+    var newMobile by remember { mutableStateOf("") }
     var newDisplayName by remember { mutableStateOf("") }
     var newRole by remember { mutableStateOf(UserRole.OFFICER) }
-    var newPin by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var newPassVisible by remember { mutableStateOf(false) }
+    var syncNewToSheet by remember { mutableStateOf(authViewModel.prefs.isDriveConfigured) }
+    var syncingUsers by remember { mutableStateOf(false) }
 
     var resetTargetUser by remember { mutableStateOf<UserEntity?>(null) }
-    var resetPinValue by remember { mutableStateOf("") }
+    var resetMobileValue by remember { mutableStateOf("") }
+    var resetPasswordValue by remember { mutableStateOf("") }
+    var resetSyncSheet by remember { mutableStateOf(authViewModel.prefs.isDriveConfigured) }
 
-    SectionCard(title = "Create New User Account (Offline PIN)") {
+    SectionCard(title = strings.createNewUserTitle) {
+        Text(strings.offlineAndSheetUsersHint, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        Spacer(Modifier.height(8.dp))
         OutlinedTextField(
-            value = newUsername,
-            onValueChange = { newUsername = it.trim() },
-            label = { Text("Username (e.g. officer1)") },
+            value = newMobile,
+            onValueChange = { newMobile = it.filter { c -> c.isDigit() }.take(10) },
+            label = { Text(strings.mobileOrUsername) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
             singleLine = true,
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("settings_new_user_username")
+                .testTag("settings_new_user_mobile")
         )
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = newDisplayName,
             onValueChange = { newDisplayName = it },
-            label = { Text("Full Name (e.g. Suresh Verma)") },
+            label = { Text(strings.fullName) },
             singleLine = true,
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier
@@ -440,41 +491,60 @@ private fun UsersAndPinsTab(
         )
         Spacer(Modifier.height(8.dp))
         SimpleDropdown(
-            label = "Role",
-            selectedText = newRole.label,
+            label = strings.roleLabel,
+            selectedText = newRole.labelFor(language),
             items = UserRole.entries,
-            itemLabel = { it.label },
+            itemLabel = { it.labelFor(language) },
             onSelected = { newRole = it }
         )
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
-            value = newPin,
-            onValueChange = { newPin = it.filter { c -> c.isDigit() }.take(4) },
-            label = { Text("4-Digit PIN") },
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+            value = newPassword,
+            onValueChange = { newPassword = it.take(64) },
+            label = { Text(strings.passwordMin6) },
+            trailingIcon = {
+                IconButton(onClick = { newPassVisible = !newPassVisible }) {
+                    Icon(
+                        if (newPassVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                        contentDescription = null
+                    )
+                }
+            },
+            visualTransformation = if (newPassVisible) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             singleLine = true,
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("settings_new_user_pin")
+                .testTag("settings_new_user_password")
         )
+        if (authViewModel.prefs.isDriveConfigured) {
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(strings.syncToSheetToggle, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                Switch(checked = syncNewToSheet, onCheckedChange = { syncNewToSheet = it })
+            }
+        }
         Spacer(Modifier.height(10.dp))
         FieldActionButton(
-            text = "Create User",
+            text = strings.createUser,
             icon = Icons.Filled.PersonAdd,
             color = BhoomgaadiDarkGreen,
-            enabled = newUsername.length >= 3 && newPin.length == 4,
+            enabled = newMobile.length == 10 && newDisplayName.trim().length >= 2 && newPassword.length >= 6,
             testTag = "settings_create_user_btn",
             modifier = Modifier.fillMaxWidth(),
             onClick = {
-                authViewModel.adminAddUser(newUsername, newDisplayName, newRole, newPin) { res ->
+                authViewModel.adminAddUser(newMobile, newDisplayName, newRole, newPassword, syncNewToSheet) { res ->
                     res.fold(
                         onSuccess = { created ->
-                            newUsername = ""
+                            newMobile = ""
                             newDisplayName = ""
-                            newPin = ""
-                            onMessage("Account '${created.username}' (${created.role.label}) created.")
+                            newPassword = ""
+                            onMessage("${created.displayName} (${created.role.labelFor(language)}) ✓")
                         },
                         onFailure = { onMessage(it.message ?: "Could not create user.") }
                     )
@@ -483,7 +553,32 @@ private fun UsersAndPinsTab(
         )
     }
 
-    SectionCard(title = "Existing Users (${users.size})") {
+    if (authViewModel.prefs.isDriveConfigured) {
+        OutlinedButton(
+            onClick = {
+                syncingUsers = true
+                authViewModel.refreshSheetUsers { res ->
+                    syncingUsers = false
+                    res.fold(
+                        onSuccess = { count -> onMessage("Google Sheet users checked ($count updated).") },
+                        onFailure = { onMessage(it.message ?: "Sync failed.") }
+                    )
+                }
+            },
+            enabled = !syncingUsers,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("settings_refresh_sheet_users_btn")
+        ) {
+            Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(strings.refreshFromSheet)
+        }
+    }
+
+    SectionCard(title = "${strings.existingUsers} (${users.size})") {
         users.forEachIndexed { idx, u ->
             Row(
                 modifier = Modifier
@@ -496,33 +591,34 @@ private fun UsersAndPinsTab(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(u.displayName, fontWeight = FontWeight.Bold)
                         StatusPill(
-                            text = if (u.role == UserRole.ADMIN) "ADMIN" else "OFFICER",
+                            text = u.role.labelFor(language),
                             bgColor = if (u.role == UserRole.ADMIN) BhoomgaadiLightGreen else SecondaryLightBlue,
                             fgColor = if (u.role == UserRole.ADMIN) BhoomgaadiDarkGreen else SecondaryBlue
                         )
                     }
                     Text(
-                        "@${u.username} • ${if (u.isActive) "Active" else "Disabled"}",
+                        "${u.mobileNumber.ifBlank { "@${u.username}" }} • ${if (u.isActive) strings.active else strings.disabled} • ${if (u.authSource == "SHEET") "Sheet" else "Local"}",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (u.isActive) TextSecondary else DangerRed
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(
                         onClick = {
                             resetTargetUser = u
-                            resetPinValue = ""
+                            resetMobileValue = u.mobileNumber
+                            resetPasswordValue = ""
                         },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                     ) {
-                        Text("Reset PIN", fontSize = 12.sp)
+                        Text(strings.resetPassword, fontSize = 11.sp)
                     }
                     if (u.userUuid != currentUser.userUuid) {
                         IconButton(
                             onClick = {
                                 authViewModel.adminToggleUser(u.userUuid) { res ->
                                     res.fold(
-                                        onSuccess = { onMessage("Updated status for ${u.username}.") },
+                                        onSuccess = { onMessage("${u.displayName} ✓") },
                                         onFailure = { onMessage(it.message ?: "Action failed.") }
                                     )
                                 }
@@ -530,7 +626,7 @@ private fun UsersAndPinsTab(
                         ) {
                             Icon(
                                 imageVector = if (u.isActive) Icons.Filled.PersonOff else Icons.Filled.HowToReg,
-                                contentDescription = "Toggle Active",
+                                contentDescription = if (u.isActive) strings.disableUser else strings.enableUser,
                                 tint = if (u.isActive) DangerRed else BhoomgaadiGreen
                             )
                         }
@@ -544,34 +640,59 @@ private fun UsersAndPinsTab(
     resetTargetUser?.let { target ->
         AlertDialog(
             onDismissRequest = { resetTargetUser = null },
-            title = { Text("Reset PIN for ${target.displayName}") },
+            title = { Text("${strings.resetPassword}: ${target.displayName}") },
             text = {
-                OutlinedTextField(
-                    value = resetPinValue,
-                    onValueChange = { resetPinValue = it.filter { c -> c.isDigit() }.take(4) },
-                    label = { Text("New 4-Digit PIN") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = resetMobileValue,
+                        onValueChange = { resetMobileValue = it.filter { c -> c.isDigit() }.take(10) },
+                        label = { Text(strings.mobileOrUsername) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = resetPasswordValue,
+                        onValueChange = { resetPasswordValue = it.take(64) },
+                        label = { Text(strings.newPasswordMin6) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (authViewModel.prefs.isDriveConfigured) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(strings.syncToSheetToggle, style = MaterialTheme.typography.bodySmall)
+                            Switch(checked = resetSyncSheet, onCheckedChange = { resetSyncSheet = it })
+                        }
+                    }
+                }
             },
             confirmButton = {
                 Button(
-                    enabled = resetPinValue.length == 4,
+                    enabled = resetPasswordValue.length >= 6,
                     onClick = {
-                        authViewModel.adminResetPin(target.userUuid, resetPinValue) { res ->
+                        authViewModel.adminResetPassword(
+                            targetUuid = target.userUuid,
+                            newMobileNumber = resetMobileValue.takeIf { it.length == 10 },
+                            newPassword = resetPasswordValue,
+                            syncToSheet = resetSyncSheet
+                        ) { res ->
                             resetTargetUser = null
                             res.fold(
-                                onSuccess = { onMessage("PIN reset for ${target.username}.") },
-                                onFailure = { onMessage(it.message ?: "PIN reset failed.") }
+                                onSuccess = { onMessage("${target.displayName} ✓") },
+                                onFailure = { onMessage(it.message ?: "Reset failed.") }
                             )
                         }
                     }
-                ) { Text("Update PIN") }
+                ) { Text(strings.save) }
             },
             dismissButton = {
-                TextButton(onClick = { resetTargetUser = null }) { Text("Cancel") }
+                TextButton(onClick = { resetTargetUser = null }) { Text(strings.cancel) }
             }
         )
     }
@@ -588,15 +709,17 @@ private fun MasterDataTab(
     viewModel: SettingsViewModel,
     onMessage: (String) -> Unit
 ) {
-    // 1. Produce Rates Master
+    val strings = LocalAppStrings.current
+    val language = strings.language
+
     var prodName by remember { mutableStateOf("") }
     var prodRate by remember { mutableStateOf("") }
-    SectionCard(title = "Produce & Rate Master (${products.size})") {
+    SectionCard(title = "${strings.addProductTitle} (${products.size})") {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedTextField(
                 value = prodName,
                 onValueChange = { prodName = it },
-                label = { Text("Product Name") },
+                label = { Text(strings.productLabel) },
                 singleLine = true,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1.4f)
@@ -604,7 +727,7 @@ private fun MasterDataTab(
             OutlinedTextField(
                 value = prodRate,
                 onValueChange = { prodRate = it.filter { c -> c.isDigit() || c == '.' } },
-                label = { Text("₹/kg") },
+                label = { Text(strings.ratePerKg) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 shape = RoundedCornerShape(10.dp),
@@ -613,7 +736,7 @@ private fun MasterDataTab(
         }
         Spacer(Modifier.height(8.dp))
         FieldActionButton(
-            text = "Add Product",
+            text = strings.add,
             icon = Icons.Filled.Add,
             color = BhoomgaadiDarkGreen,
             modifier = Modifier.fillMaxWidth(),
@@ -623,7 +746,7 @@ private fun MasterDataTab(
                     viewModel.addOrUpdateProduct(name = prodName, ratePerKg = r)
                     prodName = ""
                     prodRate = ""
-                    onMessage("Product saved.")
+                    onMessage("${strings.save} ✓")
                 }
             }
         )
@@ -638,7 +761,7 @@ private fun MasterDataTab(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(p.stockItemName, fontWeight = FontWeight.SemiBold)
-                    Text("₹${formatQty(p.ratePerKg)}/kg • ${p.status.label}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    Text("₹${formatQty(p.ratePerKg)}/kg • ${p.status.labelFor(language)}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                 }
                 Switch(
                     checked = p.status == RecordStatus.ACTIVE,
@@ -648,16 +771,15 @@ private fun MasterDataTab(
         }
     }
 
-    // 2. Locations & Temporary Godowns
     var locName by remember { mutableStateOf("") }
     var selectedLocId by remember(locations) { mutableStateOf(locations.firstOrNull()?.locationId.orEmpty()) }
     var gdwName by remember { mutableStateOf("") }
-    SectionCard(title = "Locations (${locations.size}) & Temp. Godowns (${godowns.size})") {
+    SectionCard(title = "${strings.tabLocations} (${locations.size}) & ${strings.godownLabel} (${godowns.size})") {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = locName,
                 onValueChange = { locName = it },
-                label = { Text("New Procurement Location") },
+                label = { Text(strings.addLocationTitle) },
                 singleLine = true,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1f)
@@ -667,16 +789,16 @@ private fun MasterDataTab(
                     if (locName.isNotBlank()) {
                         viewModel.addLocation(locName)
                         locName = ""
-                        onMessage("Location added.")
+                        onMessage("${strings.save} ✓")
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = SecondaryBlue)
-            ) { Text("Add") }
+            ) { Text(strings.add) }
         }
         Spacer(Modifier.height(10.dp))
         SimpleDropdown(
-            label = "Location for Godown",
-            selectedText = locations.find { it.locationId == selectedLocId }?.locationName ?: "Select Location",
+            label = strings.locationLabel,
+            selectedText = locations.find { it.locationId == selectedLocId }?.locationName ?: strings.locationLabel,
             items = locations,
             itemLabel = { it.locationName },
             onSelected = { selectedLocId = it.locationId }
@@ -686,7 +808,7 @@ private fun MasterDataTab(
             OutlinedTextField(
                 value = gdwName,
                 onValueChange = { gdwName = it },
-                label = { Text("New Temporary Godown") },
+                label = { Text(strings.addGodownTitle) },
                 singleLine = true,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1f)
@@ -696,15 +818,14 @@ private fun MasterDataTab(
                     if (selectedLocId.isNotBlank() && gdwName.isNotBlank()) {
                         viewModel.addGodown(selectedLocId, gdwName)
                         gdwName = ""
-                        onMessage("Temporary Godown added.")
+                        onMessage("${strings.save} ✓")
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = BhoomgaadiDarkGreen)
-            ) { Text("Add") }
+            ) { Text(strings.add) }
         }
     }
 
-    // 3. Cascading Geography Master: Block -> Cluster -> Village
     var newBlockName by remember { mutableStateOf("") }
     var selectedBlockId by remember(blocks) { mutableStateOf(blocks.firstOrNull()?.blockId.orEmpty()) }
     var newClusterName by remember { mutableStateOf("") }
@@ -712,20 +833,19 @@ private fun MasterDataTab(
     var selectedClusterId by remember(blockClusters) { mutableStateOf(blockClusters.firstOrNull()?.clusterId.orEmpty()) }
     var newVillageName by remember { mutableStateOf("") }
 
-    SectionCard(title = "Geography Master: Block → Cluster → Village") {
+    SectionCard(title = "${strings.block} → ${strings.cluster} → ${strings.village}") {
         Text(
-            "${blocks.size} Blocks • ${clusters.size} Clusters • ${villages.size} Villages (also auto-populated during Excel import)",
+            "${blocks.size} ${strings.block} • ${clusters.size} ${strings.cluster} • ${villages.size} ${strings.village}",
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )
         Spacer(Modifier.height(10.dp))
 
-        // Add Block
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = newBlockName,
                 onValueChange = { newBlockName = it },
-                label = { Text("1. New Block") },
+                label = { Text("1. ${strings.addBlockTitle}") },
                 singleLine = true,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1f)
@@ -735,17 +855,17 @@ private fun MasterDataTab(
                     if (newBlockName.isNotBlank()) {
                         viewModel.addBlock(newBlockName)
                         newBlockName = ""
-                        onMessage("Block added.")
+                        onMessage("${strings.save} ✓")
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = BhoomgaadiDarkGreen)
-            ) { Text("Add") }
+            ) { Text(strings.add) }
         }
 
         Spacer(Modifier.height(10.dp))
         SimpleDropdown(
-            label = "Select Block",
-            selectedText = blocks.find { it.blockId == selectedBlockId }?.blockName ?: "Select Block",
+            label = strings.block,
+            selectedText = blocks.find { it.blockId == selectedBlockId }?.blockName ?: strings.block,
             items = blocks,
             itemLabel = { it.blockName },
             onSelected = { selectedBlockId = it.blockId }
@@ -755,7 +875,7 @@ private fun MasterDataTab(
             OutlinedTextField(
                 value = newClusterName,
                 onValueChange = { newClusterName = it },
-                label = { Text("2. New Cluster in Block") },
+                label = { Text("2. ${strings.addClusterTitle}") },
                 singleLine = true,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1f)
@@ -765,17 +885,17 @@ private fun MasterDataTab(
                     if (selectedBlockId.isNotBlank() && newClusterName.isNotBlank()) {
                         viewModel.addCluster(selectedBlockId, newClusterName)
                         newClusterName = ""
-                        onMessage("Cluster added.")
+                        onMessage("${strings.save} ✓")
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = SecondaryBlue)
-            ) { Text("Add") }
+            ) { Text(strings.add) }
         }
 
         Spacer(Modifier.height(10.dp))
         SimpleDropdown(
-            label = "Select Cluster",
-            selectedText = blockClusters.find { it.clusterId == selectedClusterId }?.clusterName ?: "Select Cluster",
+            label = strings.cluster,
+            selectedText = blockClusters.find { it.clusterId == selectedClusterId }?.clusterName ?: strings.cluster,
             items = blockClusters,
             itemLabel = { it.clusterName },
             onSelected = { selectedClusterId = it.clusterId },
@@ -786,7 +906,7 @@ private fun MasterDataTab(
             OutlinedTextField(
                 value = newVillageName,
                 onValueChange = { newVillageName = it },
-                label = { Text("3. New Village in Cluster") },
+                label = { Text("3. ${strings.addVillageTitle}") },
                 singleLine = true,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1f)
@@ -796,11 +916,11 @@ private fun MasterDataTab(
                     if (selectedClusterId.isNotBlank() && newVillageName.isNotBlank()) {
                         viewModel.addVillage(selectedClusterId, newVillageName)
                         newVillageName = ""
-                        onMessage("Village added.")
+                        onMessage("${strings.save} ✓")
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = ProcurementAmber)
-            ) { Text("Add") }
+            ) { Text(strings.add) }
         }
     }
 }

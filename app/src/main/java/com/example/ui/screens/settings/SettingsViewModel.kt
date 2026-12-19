@@ -42,7 +42,8 @@ class SettingsViewModel(private val repository: ProcurementRepository) : ViewMod
         driveWebhookUrl: String,
         driveSyncSecret: String,
         driveFolderId: String,
-        autoQueueDrive: Boolean
+        autoQueueDrive: Boolean,
+        periodicSyncEnabled: Boolean = prefs.periodicDriveSyncEnabled
     ) {
         prefs.deviceCode = deviceCode
         prefs.procurementYear = procurementYear
@@ -52,6 +53,7 @@ class SettingsViewModel(private val repository: ProcurementRepository) : ViewMod
         prefs.driveSyncSecret = driveSyncSecret
         prefs.driveRootFolderId = driveFolderId
         prefs.autoQueueDriveUpload = autoQueueDrive
+        prefs.periodicDriveSyncEnabled = periodicSyncEnabled
     }
 
     fun addOrUpdateProduct(

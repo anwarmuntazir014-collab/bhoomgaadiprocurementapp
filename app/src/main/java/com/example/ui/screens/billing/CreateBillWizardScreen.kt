@@ -33,6 +33,7 @@ import coil.compose.AsyncImage
 import com.example.data.local.entities.FarmerEntity
 import com.example.data.local.entities.ProductEntity
 import com.example.data.local.entities.UserEntity
+import com.example.domain.model.AppLanguage
 import com.example.domain.model.MembershipStatus
 import com.example.pdf.BillPdfGenerator
 import com.example.pdf.PdfPrintShareHelper
@@ -59,6 +60,7 @@ fun CreateBillWizardScreen(
 
     val context = LocalContext.current
     val strings = LocalAppStrings.current
+    val isHindi = strings.language == AppLanguage.HINDI
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(state.errorMessage) {
@@ -98,21 +100,21 @@ fun CreateBillWizardScreen(
 
     val (topTitle, topSubtitle) = when (state.step) {
         BillWizardStep.FIND_FARMER ->
-            (if (state.draft.isEditMode) strings.editBill else strings.createNewBill) to "Find Farmer"
+            (if (state.draft.isEditMode) strings.editBill else strings.createNewBill) to strings.searchFarmer
         BillWizardStep.VERIFY_FARMER ->
-            "Farmer Found" to "Verify Farmer"
+            strings.farmerFound to strings.farmerDetails
         BillWizardStep.BILL_INFO ->
-            strings.billInformation to "Step 1: Procurement Details"
+            strings.billInformation to (if (isHindi) "चरण 1: खरीद विवरण" else "Step 1: Procurement Details")
         BillWizardStep.ADD_ITEM ->
-            strings.addProcurementItem to "Step 2: Enter Produce Details"
+            strings.addProcurementItem to (if (isHindi) "चरण 2: उपज विवरण दर्ज करें" else "Step 2: Enter Produce Details")
         BillWizardStep.ITEMS_LIST ->
-            strings.itemsInCurrentBill to "Step 2: Items in Current Bill"
+            strings.itemsInCurrentBill to (if (isHindi) "चरण 2: वर्तमान बिल के आइटम" else "Step 2: Items in Current Bill")
         BillWizardStep.MEMBERSHIP ->
-            strings.membershipDetails to "Step 3: Membership"
+            strings.membershipDetails to (if (isHindi) "चरण 3: सदस्यता" else "Step 3: Membership")
         BillWizardStep.SUMMARY ->
-            strings.billSummary to if (state.draft.isEditMode) "Edit Bill ${state.draft.editingBillNumber}" else "Step 4: Review Before Final Save"
+            strings.billSummary to if (state.draft.isEditMode) "${strings.editBill} ${state.draft.editingBillNumber}" else (if (isHindi) "चरण 4: सेव करने से पहले जांचें" else "Step 4: Review Before Final Save")
         BillWizardStep.CREATED_SUCCESS ->
-            (if (state.draft.isEditMode) "Bill Updated Successfully" else strings.billCreated) to state.createdBill?.header?.billNumber
+            (if (state.draft.isEditMode) strings.saveRevisedBill else strings.billCreated) to state.createdBill?.header?.billNumber
     }
 
     BhoomgaadiScaffold(
@@ -237,6 +239,22 @@ fun CreateBillWizardScreen(
                                         PdfPrintShareHelper.printPdf(context, pdf, saved.header.billNumber)
                                     }
                                 },
+                                onShareWhatsApp = {
+                                    val h = saved.header
+                                    val pdf = File(h.pdfFilePath)
+                                    if (pdf.exists()) {
+                                        val caption = "${strings.brandName} • ${strings.billNumber}: ${h.billNumber}\n" +
+                                            "${strings.farmerNameLabel}: ${h.farmerNameSnapshot}\n" +
+                                            "${strings.dateLabel}: ${formatShortDate(h.billDateMillis)}\n" +
+                                            "${strings.totalPayable}: ${formatCurrency(h.totalAmountInr)}"
+                                        PdfPrintShareHelper.sharePdfToWhatsApp(
+                                            context = context,
+                                            file = pdf,
+                                            caption = caption,
+                                            fallbackChooserTitle = strings.sharePdf
+                                        )
+                                    }
+                                },
                                 onPreviewReceipt = { onOpenReceiptPreview(saved.header.billUuid) },
                                 onBackToHome = onBackToHome
                             )
@@ -260,6 +278,7 @@ private fun FindFarmerStep(
     onBackToHome: () -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val isHindi = strings.language == AppLanguage.HINDI
     var showQuickDirectory by remember { mutableStateOf(false) }
 
     SectionCard {
@@ -293,7 +312,11 @@ private fun FindFarmerStep(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
-                text = "Enter 12-digit Aadhaar number to search for farmer in the offline database. Existing Master Data farmers load instantly without re-registration.",
+                text = if (isHindi) {
+                    "ऑफ़लाइन डेटाबेस में किसान खोजने के लिए 12-अंकों का आधार नंबर दर्ज करें। मास्टर डेटा के किसान तुरंत लोड हो जाते हैं।"
+                } else {
+                    "Enter 12-digit Aadhaar number to search for farmer in the offline database. Existing Master Data farmers load instantly without re-registration."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
                 modifier = Modifier.padding(12.dp)
@@ -316,7 +339,8 @@ private fun FindFarmerStep(
                 Icon(Icons.Filled.PersonOff, contentDescription = null, tint = DangerRed, modifier = Modifier.size(34.dp))
                 Text(strings.farmerNotFound, fontWeight = FontWeight.Bold, color = DangerRed)
                 Text(
-                    "No farmer found for Aadhaar ${formatAadhaarSpaced(farmerNotFoundAadhaar)}.",
+                    if (isHindi) "आधार ${formatAadhaarSpaced(farmerNotFoundAadhaar)} से कोई किसान नहीं मिला।"
+                    else "No farmer found for Aadhaar ${formatAadhaarSpaced(farmerNotFoundAadhaar)}.",
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center
                 )
@@ -342,13 +366,19 @@ private fun FindFarmerStep(
     ) {
         Icon(Icons.Filled.Groups, contentDescription = null)
         Spacer(Modifier.width(8.dp))
-        Text(if (showQuickDirectory) "Hide Farmer Directory" else "Select from Registered Farmers (${matchingFarmers.size})")
+        Text(
+            if (showQuickDirectory) {
+                if (isHindi) "किसान सूची छिपाएं" else "Hide Farmer Directory"
+            } else {
+                if (isHindi) "दर्ज किसानों में से चुनें (${matchingFarmers.size})" else "Select from Registered Farmers (${matchingFarmers.size})"
+            }
+        )
     }
 
     if (showQuickDirectory) {
-        SectionCard(title = "Tap Farmer to Select") {
+        SectionCard(title = if (isHindi) "चुनने के लिए किसान पर टैप करें" else "Tap Farmer to Select") {
             if (matchingFarmers.isEmpty()) {
-                Text("No farmers found. Import Excel Master Data or add a new farmer.", color = TextSecondary)
+                Text(strings.noFarmersHint, color = TextSecondary)
             } else {
                 matchingFarmers.take(15).forEach { farmer ->
                     Surface(
@@ -373,7 +403,7 @@ private fun FindFarmerStep(
                                 )
                             }
                             StatusPill(
-                                text = farmer.membershipStatus.label,
+                                text = farmer.membershipStatus.labelFor(strings.language),
                                 bgColor = if (farmer.membershipStatus == MembershipStatus.MEMBER) BhoomgaadiLightGreen else ProcurementLightOrange,
                                 fgColor = if (farmer.membershipStatus == MembershipStatus.MEMBER) BhoomgaadiDarkGreen else ProcurementOrange
                             )
@@ -422,23 +452,23 @@ private fun VerifyFarmerStep(
 
     KeyValueTable(
         rows = listOf(
-            "Aadhaar Number" to formatAadhaarSpaced(farmer.aadhaarNumber),
-            "Farmer Name" to farmer.farmerName,
-            "Father/Husband" to farmer.fatherOrHusbandName,
+            strings.aadhaar12Digit to formatAadhaarSpaced(farmer.aadhaarNumber),
+            strings.farmerNameLabel to farmer.farmerName,
+            strings.fatherHusbandName to farmer.fatherOrHusbandName,
             strings.block to farmer.block,
             strings.cluster to farmer.cluster,
             strings.village to farmer.village,
-            "SHG Name" to farmer.shgName,
-            "Membership Status" to farmer.membershipStatus.label,
-            "Membership No." to farmer.bmgdMemberCode,
-            "Bank Name" to farmer.bankName,
-            "Account Number" to farmer.fullAccountNumber,
-            "IFSC Code" to farmer.ifsc
+            strings.shgNameLabel to farmer.shgName,
+            strings.membershipStatusLabel to farmer.membershipStatus.labelFor(strings.language),
+            strings.memberCodeLabel to farmer.bmgdMemberCode,
+            strings.bankNameLabel to farmer.bankName,
+            strings.accountNumberLabel to farmer.fullAccountNumber,
+            strings.ifscCodeLabel to farmer.ifsc
         )
     )
 
     FieldActionButton(
-        text = "View / Update Details",
+        text = strings.updateDetails,
         icon = Icons.Filled.Edit,
         color = SecondaryLightBlue,
         contentColor = SecondaryBlue,
@@ -460,7 +490,7 @@ private fun VerifyFarmerStep(
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         FieldActionButton(
-            text = "Continue to Bill",
+            text = strings.continueText,
             icon = Icons.Filled.ArrowForward,
             color = BhoomgaadiDarkGreen,
             testTag = "bill_verify_continue_btn",
@@ -550,6 +580,7 @@ private fun BillInfoStep(
     onNext: () -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val isHindi = strings.language == AppLanguage.HINDI
     var showDatePicker by remember { mutableStateOf(false) }
 
     if (farmer != null) {
@@ -559,9 +590,9 @@ private fun BillInfoStep(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
-                Text("Farmer: ${farmer.farmerName}", fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen)
+                Text("${if (isHindi) "किसान" else "Farmer"}: ${farmer.farmerName}", fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen)
                 Text(
-                    "Aadhaar: ${formatAadhaarSpaced(farmer.aadhaarNumber)} • ${farmer.village}, ${farmer.block}" +
+                    "${if (isHindi) "आधार" else "Aadhaar"}: ${formatAadhaarSpaced(farmer.aadhaarNumber)} • ${farmer.village}, ${farmer.block}" +
                         if (farmer.bmgdMemberCode.isNotBlank()) " • ${farmer.bmgdMemberCode}" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
@@ -571,7 +602,7 @@ private fun BillInfoStep(
     }
 
     SectionCard {
-        Text("Procurement Date", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        Text(strings.dateLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(6.dp))
         OutlinedTextField(
             value = formatShortDate(procurementDateMillis),
@@ -579,7 +610,7 @@ private fun BillInfoStep(
             readOnly = true,
             trailingIcon = {
                 IconButton(onClick = { showDatePicker = true }) {
-                    Icon(Icons.Filled.CalendarToday, contentDescription = "Pick Date")
+                    Icon(Icons.Filled.CalendarToday, contentDescription = strings.dateLabel)
                 }
             },
             shape = RoundedCornerShape(10.dp),
@@ -591,8 +622,8 @@ private fun BillInfoStep(
 
         Spacer(Modifier.height(12.dp))
         SimpleDropdown(
-            label = "Procurement Location *",
-            selectedText = selectedLocation?.locationName ?: "Select Location",
+            label = "${strings.locationLabel} *",
+            selectedText = selectedLocation?.locationName ?: if (isHindi) "स्थान चुनें" else "Select Location",
             items = locations,
             itemLabel = { it.locationName },
             onSelected = onSelectLocation,
@@ -601,9 +632,13 @@ private fun BillInfoStep(
 
         Spacer(Modifier.height(12.dp))
         SimpleDropdown(
-            label = "Temporary Godown *",
+            label = "${strings.godownLabel} *",
             selectedText = selectedGodown?.godownName
-                ?: if (selectedLocation == null) "Select Location first" else "Select Temporary Godown",
+                ?: if (selectedLocation == null) {
+                    if (isHindi) "पहले स्थान चुनें" else "Select Location first"
+                } else {
+                    if (isHindi) "अस्थायी गोदाम चुनें" else "Select Temporary Godown"
+                },
             items = godowns,
             itemLabel = { it.godownName },
             onSelected = onSelectGodown,
@@ -616,7 +651,7 @@ private fun BillInfoStep(
             value = signatory,
             onValueChange = {},
             readOnly = true,
-            label = { Text("Authorized Signatory (From Settings)") },
+            label = { Text(strings.authorizedSignatory) },
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier.fillMaxWidth()
         )
@@ -631,7 +666,11 @@ private fun BillInfoStep(
                 Icon(Icons.Filled.Info, contentDescription = null, tint = SecondaryBlue)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "Permanent Godown will be filled later by the logistics team on the printed receipt.",
+                    if (isHindi) {
+                        "स्थायी गोदाम का नाम बाद में लॉजिस्टिक्स टीम द्वारा प्रिंटेड रसीद पर भरा जाएगा।"
+                    } else {
+                        "Permanent Godown will be filled later by the logistics team on the printed receipt."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = SecondaryBlue
                 )
@@ -651,7 +690,7 @@ private fun BillInfoStep(
             onClick = onBack
         )
         FieldActionButton(
-            text = "Start Procurement",
+            text = if (isHindi) "खरीद शुरू करें" else "Start Procurement",
             icon = Icons.Filled.PlayArrow,
             color = BhoomgaadiDarkGreen,
             testTag = "bill_start_procurement_btn",
@@ -668,10 +707,10 @@ private fun BillInfoStep(
                 TextButton(onClick = {
                     datePickerState.selectedDateMillis?.let(onDateChange)
                     showDatePicker = false
-                }) { Text("OK") }
+                }) { Text(strings.confirm) }
             },
             dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
+                TextButton(onClick = { showDatePicker = false }) { Text(strings.cancel) }
             }
         ) {
             DatePicker(state = datePickerState)
@@ -688,6 +727,8 @@ private fun AddItemStep(
     onSaveLine: (ProductEntity, Int, Double, String, Double?) -> Unit,
     onBackToList: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
+    val isHindi = strings.language == AppLanguage.HINDI
     var selectedProduct by remember(editingLine?.id, products) {
         mutableStateOf(editingLine?.product ?: products.firstOrNull())
     }
@@ -719,14 +760,14 @@ private fun AddItemStep(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
-                Text("Farmer: ${farmer.farmerName}", fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen)
+                Text("${if (isHindi) "किसान" else "Farmer"}: ${farmer.farmerName}", fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen)
                 Text(
-                    "Aadhaar: ${formatAadhaarSpaced(farmer.aadhaarNumber)}  |  Village: ${farmer.village}",
+                    "${if (isHindi) "आधार" else "Aadhaar"}: ${formatAadhaarSpaced(farmer.aadhaarNumber)}  |  ${strings.village}: ${farmer.village}",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
                 Text(
-                    "Temporary Godown: $godownName",
+                    "${strings.godownLabel}: $godownName",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -736,8 +777,8 @@ private fun AddItemStep(
 
     SectionCard {
         SimpleDropdown(
-            label = "Product *",
-            selectedText = selectedProduct?.stockItemName ?: "Select Product",
+            label = "${strings.productLabel} *",
+            selectedText = selectedProduct?.stockItemName ?: if (isHindi) "उपज चुनें" else "Select Product",
             items = products,
             itemLabel = { "${it.stockItemName} (₹${formatQty(it.ratePerKg)}/kg)" },
             onSelected = { prod ->
@@ -751,7 +792,7 @@ private fun AddItemStep(
         OutlinedTextField(
             value = bagsText,
             onValueChange = { bagsText = it.filter { c -> c.isDigit() }.take(5) },
-            label = { Text("No. of Bags *") },
+            label = { Text("${strings.bagsLabel} *") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             shape = RoundedCornerShape(10.dp),
@@ -764,7 +805,7 @@ private fun AddItemStep(
         OutlinedTextField(
             value = wtPerBagText,
             onValueChange = { wtPerBagText = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
-            label = { Text("Weight per Bag (kg) *") },
+            label = { Text("${strings.weightPerBagKg} *") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             shape = RoundedCornerShape(10.dp),
@@ -778,7 +819,7 @@ private fun AddItemStep(
             OutlinedTextField(
                 value = moistureText,
                 onValueChange = { moistureText = it.filter { c -> c.isDigit() || c == '.' || c == '%' }.take(6) },
-                label = { Text("Moisture (%)") },
+                label = { Text(if (isHindi) "नमी (%)" else "Moisture (%)") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 shape = RoundedCornerShape(10.dp),
@@ -789,7 +830,7 @@ private fun AddItemStep(
             OutlinedTextField(
                 value = rateText,
                 onValueChange = { rateText = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
-                label = { Text("Rate (₹/kg)") },
+                label = { Text(strings.ratePerKg) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 shape = RoundedCornerShape(10.dp),
@@ -799,7 +840,7 @@ private fun AddItemStep(
             )
         }
         Text(
-            text = "Rate auto-filled from Rate Master (editable if needed)",
+            text = if (isHindi) "दर मास्टर लिस्ट से अपने आप भरी गई है (ज़रूरत हो तो बदलें)" else "Rate auto-filled from Rate Master (editable if needed)",
             style = MaterialTheme.typography.labelSmall,
             color = TextSecondary,
             modifier = Modifier.padding(top = 4.dp)
@@ -813,7 +854,7 @@ private fun AddItemStep(
                 modifier = Modifier.weight(1f)
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
-                    Text("Total Weight (kg)", style = MaterialTheme.typography.labelMedium, color = BhoomgaadiDarkGreen)
+                    Text(strings.totalWeightKg, style = MaterialTheme.typography.labelMedium, color = BhoomgaadiDarkGreen)
                     Text(
                         formatQty(liveTotalWeight),
                         fontSize = 20.sp,
@@ -829,7 +870,7 @@ private fun AddItemStep(
                 modifier = Modifier.weight(1f)
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
-                    Text("Amount (₹)", style = MaterialTheme.typography.labelMedium, color = BhoomgaadiDarkGreen)
+                    Text(strings.amountLabel, style = MaterialTheme.typography.labelMedium, color = BhoomgaadiDarkGreen)
                     Text(
                         formatCurrency(liveAmount),
                         fontSize = 20.sp,
@@ -843,7 +884,7 @@ private fun AddItemStep(
 
         Spacer(Modifier.height(14.dp))
         FieldActionButton(
-            text = if (editingLine != null) "Update Item" else "Add to Bill",
+            text = if (editingLine != null) (if (isHindi) "आइटम अपडेट करें" else "Update Item") else strings.addItem,
             icon = Icons.Filled.AddShoppingCart,
             color = BhoomgaadiDarkGreen,
             testTag = "bill_add_item_submit_btn",
@@ -856,7 +897,7 @@ private fun AddItemStep(
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             FieldActionButton(
-                text = "Clear",
+                text = strings.clear,
                 color = SlateTileBg,
                 contentColor = TextPrimary,
                 modifier = Modifier.weight(1f),
@@ -867,7 +908,7 @@ private fun AddItemStep(
                 }
             )
             FieldActionButton(
-                text = "Back",
+                text = strings.back,
                 color = SlateTileBg,
                 contentColor = TextPrimary,
                 modifier = Modifier.weight(1f),
@@ -885,6 +926,8 @@ private fun ItemsListStep(
     onDeleteLine: (String) -> Unit,
     onContinue: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
+    val isHindi = strings.language == AppLanguage.HINDI
     val farmer = draft.selectedFarmer
     if (farmer != null) {
         Surface(
@@ -893,14 +936,14 @@ private fun ItemsListStep(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
-                Text("Farmer: ${farmer.farmerName}", fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen)
+                Text("${if (isHindi) "किसान" else "Farmer"}: ${farmer.farmerName}", fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen)
                 Text(
-                    "Aadhaar: ${formatAadhaarSpaced(farmer.aadhaarNumber)}  |  Village: ${farmer.village}",
+                    "${if (isHindi) "आधार" else "Aadhaar"}: ${formatAadhaarSpaced(farmer.aadhaarNumber)}  |  ${strings.village}: ${farmer.village}",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
                 Text(
-                    "Temporary Godown: ${draft.selectedGodown?.godownName.orEmpty()}",
+                    "${strings.godownLabel}: ${draft.selectedGodown?.godownName.orEmpty()}",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -923,17 +966,17 @@ private fun ItemsListStep(
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("#", fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.weight(0.4f))
-            Text("Product", fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.weight(1.9f))
-            Text("Bags", fontWeight = FontWeight.Bold, fontSize = 11.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
-            Text("Wt", fontWeight = FontWeight.Bold, fontSize = 11.sp, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
-            Text("Amount", fontWeight = FontWeight.Bold, fontSize = 11.sp, textAlign = TextAlign.End, modifier = Modifier.weight(1.2f))
-            Text("Act", fontWeight = FontWeight.Bold, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1.1f))
+            Text("#", fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.weight(0.35f))
+            Text(if (isHindi) "उपज" else "Product", fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.weight(1.7f))
+            Text(strings.bagsLabel, fontWeight = FontWeight.Bold, fontSize = 11.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.65f))
+            Text(if (isHindi) "वज़न" else "Wt", fontWeight = FontWeight.Bold, fontSize = 11.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.95f))
+            Text(if (isHindi) "राशि" else "Amount", fontWeight = FontWeight.Bold, fontSize = 11.sp, textAlign = TextAlign.End, modifier = Modifier.weight(1.1f))
+            Text(if (isHindi) "क्रिया" else "Act", fontWeight = FontWeight.Bold, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.width(96.dp))
         }
 
         if (draft.lines.isEmpty()) {
             Text(
-                "No items added yet. Tap '+ Add Another Item'.",
+                strings.noItemsAdded,
                 color = TextSecondary,
                 modifier = Modifier.padding(16.dp)
             )
@@ -943,11 +986,11 @@ private fun ItemsListStep(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("${idx + 1}", fontSize = 12.sp, modifier = Modifier.weight(0.4f))
-                    Column(modifier = Modifier.weight(1.9f)) {
+                    Text("${idx + 1}", fontSize = 12.sp, modifier = Modifier.weight(0.35f))
+                    Column(modifier = Modifier.weight(1.7f)) {
                         Text(
                             line.product.stockItemName,
                             fontSize = 12.sp,
@@ -956,36 +999,30 @@ private fun ItemsListStep(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            "${formatQty(line.weightPerBagKg)}kg/bag" +
-                                if (line.moisturePercent.isNotBlank()) " • M:${line.moisturePercent}%" else "",
+                            "${formatQty(line.weightPerBagKg)}kg/${if (isHindi) "बोरी" else "bag"}" +
+                                if (line.moisturePercent.isNotBlank()) " • ${if (isHindi) "नमी" else "M"}:${line.moisturePercent}%" else "",
                             fontSize = 10.sp,
                             color = TextSecondary
                         )
                     }
-                    Text("${line.bagCount}", fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.7f))
-                    Text(formatQty(line.netQuantityKg), fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+                    Text("${line.bagCount}", fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.65f))
+                    Text(formatQty(line.netQuantityKg), fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.weight(0.95f))
                     Text(
                         formatCurrencyWhole(line.lineAmount),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.End,
-                        modifier = Modifier.weight(1.2f)
+                        modifier = Modifier.weight(1.1f)
                     )
                     Row(
-                        modifier = Modifier.weight(1.1f),
+                        modifier = Modifier.width(96.dp),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        IconButton(
-                            onClick = { onEditLine(line.id) },
-                            modifier = Modifier.size(30.dp)
-                        ) {
-                            Icon(Icons.Filled.Edit, contentDescription = "Edit item", tint = SecondaryBlue, modifier = Modifier.size(16.dp))
+                        IconButton(onClick = { onEditLine(line.id) }) {
+                            Icon(Icons.Filled.Edit, contentDescription = strings.edit, tint = SecondaryBlue, modifier = Modifier.size(18.dp))
                         }
-                        IconButton(
-                            onClick = { onDeleteLine(line.id) },
-                            modifier = Modifier.size(30.dp)
-                        ) {
-                            Icon(Icons.Filled.Delete, contentDescription = "Delete item", tint = DangerRed, modifier = Modifier.size(16.dp))
+                        IconButton(onClick = { onDeleteLine(line.id) }) {
+                            Icon(Icons.Filled.Delete, contentDescription = strings.delete, tint = DangerRed, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -995,15 +1032,15 @@ private fun ItemsListStep(
 
     KeyValueTable(
         rows = listOf(
-            "Total Bags" to draft.totalBags.toString(),
-            "Total Weight (kg)" to formatQty(draft.totalQuantityKg),
-            "Total Amount (₹)" to formatCurrency(draft.procurementAmountInr)
+            strings.totalBags to draft.totalBags.toString(),
+            strings.totalWeightKg to formatQty(draft.totalQuantityKg),
+            strings.procurementAmount to formatCurrency(draft.procurementAmountInr)
         )
     )
 
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
         FieldActionButton(
-            text = "+ Add Item",
+            text = "+ ${strings.addItem}",
             icon = Icons.Filled.Add,
             color = SecondaryBlue,
             testTag = "bill_add_another_item_btn",
@@ -1011,7 +1048,7 @@ private fun ItemsListStep(
             onClick = onAddAnother
         )
         FieldActionButton(
-            text = "Continue",
+            text = strings.continueText,
             icon = Icons.Filled.ArrowForward,
             color = BhoomgaadiDarkGreen,
             enabled = draft.lines.isNotEmpty(),
@@ -1030,6 +1067,8 @@ private fun MembershipStep(
     onBack: () -> Unit,
     onContinue: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
+    val isHindi = strings.language == AppLanguage.HINDI
     val farmer = draft.selectedFarmer
     Surface(
         color = BhoomgaadiLightGreen,
@@ -1037,12 +1076,12 @@ private fun MembershipStep(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Farmer: ${farmer?.farmerName.orEmpty()}", fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen)
-            Text("Aadhaar: ${formatAadhaarSpaced(farmer?.aadhaarNumber.orEmpty())}", style = MaterialTheme.typography.bodySmall)
+            Text("${if (isHindi) "किसान" else "Farmer"}: ${farmer?.farmerName.orEmpty()}", fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen)
+            Text("${if (isHindi) "आधार" else "Aadhaar"}: ${formatAadhaarSpaced(farmer?.aadhaarNumber.orEmpty())}", style = MaterialTheme.typography.bodySmall)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Current Status:", style = MaterialTheme.typography.bodySmall)
+                Text("${strings.membershipStatusLabel}:", style = MaterialTheme.typography.bodySmall)
                 StatusPill(
-                    text = farmer?.membershipStatus?.label ?: "Non-Member",
+                    text = (farmer?.membershipStatus ?: MembershipStatus.NON_MEMBER).labelFor(strings.language),
                     bgColor = ProcurementLightOrange,
                     fgColor = ProcurementOrange
                 )
@@ -1050,7 +1089,7 @@ private fun MembershipStep(
         }
     }
 
-    SectionCard(title = "Does the farmer want to become a member?") {
+    SectionCard(title = strings.enrollMembership) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1066,7 +1105,7 @@ private fun MembershipStep(
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                "Yes, register as member (${formatCurrencyWhole(feeInr)})",
+                if (isHindi) "हाँ, सदस्य बनाएं (${formatCurrencyWhole(feeInr)})" else "Yes, register as member (${formatCurrencyWhole(feeInr)})",
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.SemiBold
             )
@@ -1086,7 +1125,7 @@ private fun MembershipStep(
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                "No, do not want membership (₹ 0)",
+                if (isHindi) "नहीं, सदस्यता नहीं चाहिए (₹ 0)" else "No, do not want membership (₹ 0)",
                 style = MaterialTheme.typography.bodyLarge
             )
         }
@@ -1101,7 +1140,11 @@ private fun MembershipStep(
                 Icon(Icons.Filled.Info, contentDescription = null, tint = SecondaryBlue)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "If you select Yes, the farmer's membership status will automatically update to Member in the Farmer Master after the bill is saved.",
+                    if (isHindi) {
+                        "हाँ चुनने पर बिल सेव होते ही किसान की स्थिति मास्टर डेटा में अपने आप 'सदस्य' हो जाएगी।"
+                    } else {
+                        "If you select Yes, the farmer's membership status will automatically update to Member in the Farmer Master after the bill is saved."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = SecondaryBlue
                 )
@@ -1115,7 +1158,7 @@ private fun MembershipStep(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
-                Text("Membership Amount (₹)", style = MaterialTheme.typography.labelMedium, color = BhoomgaadiDarkGreen)
+                Text(strings.membershipFeeLabel, style = MaterialTheme.typography.labelMedium, color = BhoomgaadiDarkGreen)
                 Text(
                     formatCurrencyWhole(draft.appliedMembershipAmount),
                     fontSize = 22.sp,
@@ -1129,14 +1172,14 @@ private fun MembershipStep(
 
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
         FieldActionButton(
-            text = "Back",
+            text = strings.back,
             color = SlateTileBg,
             contentColor = TextPrimary,
             modifier = Modifier.weight(0.9f),
             onClick = onBack
         )
         FieldActionButton(
-            text = "Continue",
+            text = strings.continueText,
             icon = Icons.Filled.ArrowForward,
             color = BhoomgaadiDarkGreen,
             testTag = "bill_membership_continue_btn",
@@ -1156,26 +1199,32 @@ private fun BillSummaryStep(
     onEditItems: () -> Unit,
     onConfirm: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
+    val isHindi = strings.language == AppLanguage.HINDI
     val farmer = draft.selectedFarmer
-    SectionCard(title = "Farmer & Procurement Details") {
+    SectionCard(title = strings.farmerDetails) {
         KeyValueTable(
             rows = listOf(
-                "Bill Number" to billNoPreview,
-                "Date" to formatShortDate(draft.procurementDateMillis),
-                "Aadhaar Number" to formatAadhaarSpaced(farmer?.aadhaarNumber.orEmpty()),
-                "Farmer Name" to farmer?.farmerName.orEmpty(),
-                "Father/Husband" to farmer?.fatherOrHusbandName.orEmpty(),
-                "Village / Block" to "${farmer?.village.orEmpty()}, ${farmer?.block.orEmpty()}",
-                "Membership" to if (draft.membershipEnrolled) "New Member (${formatCurrencyWhole(draft.appliedMembershipAmount)})" else (farmer?.membershipStatus?.label.orEmpty()),
-                "Location" to draft.selectedLocation?.locationName.orEmpty(),
-                "Temp. Godown" to draft.selectedGodown?.godownName.orEmpty(),
-                "Permanent Godown" to "(Filled by logistics)",
-                "Authorized Signatory" to signatory
+                strings.billNumber to billNoPreview,
+                strings.dateLabel to formatShortDate(draft.procurementDateMillis),
+                strings.aadhaar12Digit to formatAadhaarSpaced(farmer?.aadhaarNumber.orEmpty()),
+                strings.farmerNameLabel to farmer?.farmerName.orEmpty(),
+                strings.fatherHusbandName to farmer?.fatherOrHusbandName.orEmpty(),
+                "${strings.village} / ${strings.block}" to "${farmer?.village.orEmpty()}, ${farmer?.block.orEmpty()}",
+                strings.membershipStatusLabel to if (draft.membershipEnrolled) {
+                    "${if (isHindi) "नया सदस्य" else "New Member"} (${formatCurrencyWhole(draft.appliedMembershipAmount)})"
+                } else {
+                    farmer?.membershipStatus?.labelFor(strings.language).orEmpty()
+                },
+                strings.locationLabel to draft.selectedLocation?.locationName.orEmpty(),
+                strings.godownLabel to draft.selectedGodown?.godownName.orEmpty(),
+                strings.permanentGodown to (if (isHindi) "(लॉजिस्टिक्स द्वारा भरा जाएगा)" else "(Filled by logistics)"),
+                strings.authorizedSignatory to signatory
             )
         )
     }
 
-    SectionCard(title = "Items (${draft.lines.size})") {
+    SectionCard(title = "${strings.itemsInCurrentBill} (${draft.lines.size})") {
         draft.lines.forEachIndexed { idx, line ->
             Row(
                 modifier = Modifier
@@ -1186,7 +1235,7 @@ private fun BillSummaryStep(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("${idx + 1}. ${line.product.stockItemName}", fontWeight = FontWeight.SemiBold)
                     Text(
-                        "${line.bagCount} bags × ${formatQty(line.weightPerBagKg)} kg = ${formatQty(line.netQuantityKg)} kg @ ₹${formatQty(line.ratePerKg)}",
+                        "${line.bagCount} ${if (isHindi) "बोरी" else "bags"} × ${formatQty(line.weightPerBagKg)} kg = ${formatQty(line.netQuantityKg)} kg @ ₹${formatQty(line.ratePerKg)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -1199,10 +1248,10 @@ private fun BillSummaryStep(
         Spacer(Modifier.height(10.dp))
         HorizontalDivider(color = BhoomgaadiDarkGreen)
         Spacer(Modifier.height(8.dp))
-        InfoRow("Total Bags", draft.totalBags.toString(), boldValue = true)
-        InfoRow("Total Weight (kg)", formatQty(draft.totalQuantityKg), boldValue = true, monoValue = true)
-        InfoRow("Procurement Amount (₹)", formatCurrency(draft.procurementAmountInr), boldValue = true, monoValue = true)
-        InfoRow("Membership Amount (₹)", formatCurrency(draft.appliedMembershipAmount), boldValue = true, monoValue = true)
+        InfoRow(strings.totalBags, draft.totalBags.toString(), boldValue = true)
+        InfoRow(strings.totalWeightKg, formatQty(draft.totalQuantityKg), boldValue = true, monoValue = true)
+        InfoRow(strings.procurementAmount, formatCurrency(draft.procurementAmountInr), boldValue = true, monoValue = true)
+        InfoRow(strings.membershipFeeLabel, formatCurrency(draft.appliedMembershipAmount), boldValue = true, monoValue = true)
 
         Spacer(Modifier.height(8.dp))
         Surface(
@@ -1217,7 +1266,7 @@ private fun BillSummaryStep(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("TOTAL PAYABLE (₹)", fontWeight = FontWeight.ExtraBold, color = BhoomgaadiDarkGreen)
+                Text(strings.totalPayable.uppercase(), fontWeight = FontWeight.ExtraBold, color = BhoomgaadiDarkGreen)
                 Text(
                     formatCurrency(draft.grandTotalAmount),
                     fontSize = 20.sp,
@@ -1229,13 +1278,13 @@ private fun BillSummaryStep(
         }
     }
 
-    SectionCard(title = if (draft.isEditMode) "Mandatory Edit Reason & Remarks" else "Remarks (Optional)") {
+    SectionCard(title = if (draft.isEditMode) strings.editReasonLabel else "${strings.cancellationNotes} (${strings.optional})") {
         if (draft.isEditMode) {
             OutlinedTextField(
                 value = draft.editReason,
                 onValueChange = { onUpdateMeta(draft.remarks, it) },
-                label = { Text("Reason for Editing Bill *") },
-                placeholder = { Text("e.g., Corrected bag count after re-weighment") },
+                label = { Text("${strings.editReasonLabel} *") },
+                placeholder = { Text(if (isHindi) "जैसे, दोबारा तौल के बाद बोरी संख्या ठीक की गई" else "e.g., Corrected bag count after re-weighment") },
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1246,7 +1295,7 @@ private fun BillSummaryStep(
         OutlinedTextField(
             value = draft.remarks,
             onValueChange = { onUpdateMeta(it, draft.editReason) },
-            label = { Text("Remarks (Optional)") },
+            label = { Text("${strings.cancellationNotes} (${strings.optional})") },
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier.fillMaxWidth()
         )
@@ -1254,7 +1303,7 @@ private fun BillSummaryStep(
 
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
         FieldActionButton(
-            text = "Edit Items",
+            text = strings.edit,
             color = SlateTileBg,
             contentColor = TextPrimary,
             modifier = Modifier.weight(0.9f),
@@ -1262,9 +1311,9 @@ private fun BillSummaryStep(
         )
         FieldActionButton(
             text = when {
-                isSubmitting -> "Saving..."
-                draft.isEditMode -> "Save Revised Bill"
-                else -> "Confirm & Generate Bill"
+                isSubmitting -> strings.saving
+                draft.isEditMode -> strings.saveRevisedBill
+                else -> strings.confirmBill
             },
             icon = Icons.Filled.CheckCircle,
             color = BhoomgaadiDarkGreen,
@@ -1283,6 +1332,7 @@ private fun BillCreatedSuccessStep(
     onPrint3Copies: () -> Unit,
     onReprint: () -> Unit,
     onPreviewReceipt: () -> Unit,
+    onShareWhatsApp: () -> Unit,
     onBackToHome: () -> Unit
 ) {
     val h = saved.header
@@ -1304,7 +1354,7 @@ private fun BillCreatedSuccessStep(
         }
 
         Text(
-            text = if (isRevision) "Bill Revised & PDF Updated!" else strings.billCreated,
+            text = if (isRevision) strings.saveRevisedBill else strings.billCreated,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             color = BhoomgaadiDarkGreen
@@ -1312,12 +1362,12 @@ private fun BillCreatedSuccessStep(
 
         KeyValueTable(
             rows = listOf(
-                "Bill Number" to h.billNumber,
-                "Date" to formatShortDate(h.billDateMillis),
-                "Farmer Name" to h.farmerNameSnapshot,
-                "Aadhaar" to formatAadhaarSpaced(h.farmerAadhaarSnapshot),
-                "Total Weight (kg)" to formatQty(h.totalQuantityKg),
-                "Total Payable (₹)" to formatCurrency(h.totalAmountInr)
+                strings.billNumber to h.billNumber,
+                strings.dateLabel to formatShortDate(h.billDateMillis),
+                strings.farmerNameLabel to h.farmerNameSnapshot,
+                strings.aadhaar12Digit to formatAadhaarSpaced(h.farmerAadhaarSnapshot),
+                strings.totalWeightKg to formatQty(h.totalQuantityKg),
+                strings.totalPayable to formatCurrency(h.totalAmountInr)
             )
         )
 
@@ -1330,13 +1380,21 @@ private fun BillCreatedSuccessStep(
                 Icon(Icons.Filled.PictureAsPdf, contentDescription = null, tint = SecondaryBlue)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "Saved offline as ${h.billNumber}.pdf in ${h.publicPdfDisplayPath.ifBlank { "${BillPdfGenerator.PUBLIC_FOLDER_DISPLAY}/${h.billNumber}.pdf" }}",
+                    "${strings.offlinePdfSavedAt}: ${h.publicPdfDisplayPath.ifBlank { "${BillPdfGenerator.PUBLIC_FOLDER_DISPLAY}/${h.billNumber}.pdf" }}",
                     style = MaterialTheme.typography.bodySmall,
                     color = SecondaryBlue
                 )
             }
         }
 
+        FieldActionButton(
+            text = strings.shareOnWhatsApp,
+            icon = Icons.Filled.Chat,
+            color = Color(0xFF1FAF38),
+            testTag = "bill_success_whatsapp_btn",
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onShareWhatsApp
+        )
         FieldActionButton(
             text = strings.printReceipt3Copies,
             icon = Icons.Filled.Print,

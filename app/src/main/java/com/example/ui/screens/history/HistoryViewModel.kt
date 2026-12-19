@@ -8,23 +8,30 @@ import com.example.data.local.entities.BillHeaderEntity
 import com.example.data.local.entities.BillWithItems
 import com.example.data.local.entities.UserEntity
 import com.example.data.repository.ProcurementRepository
+import com.example.domain.model.AppLanguage
 import com.example.domain.model.BillStatus
 import com.example.domain.model.CancellationReason
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
-enum class HistoryQuickRange(val label: String) {
-    ALL("All Records"),
-    TODAY("Today"),
-    LAST_7_DAYS("Last 7 Days"),
-    LAST_30_DAYS("Last 30 Days")
+enum class HistoryQuickRange(val label: String, val hindiLabel: String) {
+    ALL("All Records", "सभी रिकॉर्ड"),
+    TODAY("Today", "आज"),
+    LAST_7_DAYS("Last 7 Days", "पिछले 7 दिन"),
+    LAST_30_DAYS("Last 30 Days", "पिछले 30 दिन");
+
+    fun labelFor(language: AppLanguage): String =
+        if (language == AppLanguage.HINDI) hindiLabel else label
 }
 
-enum class BillFilterStatus(val label: String) {
-    ALL("All"),
-    CONFIRMED("Finalized"),
-    CANCELLED("Cancelled")
+enum class BillFilterStatus(val label: String, val hindiLabel: String) {
+    ALL("All", "सभी"),
+    CONFIRMED("Finalized", "पक्का बिल"),
+    CANCELLED("Cancelled", "रद्द बिल");
+
+    fun labelFor(language: AppLanguage): String =
+        if (language == AppLanguage.HINDI) hindiLabel else label
 }
 
 data class HistorySearchState(

@@ -30,7 +30,7 @@ import java.util.Calendar
         BillItemEntity::class,
         AuditLogEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -127,6 +127,14 @@ abstract class BhoomgaadiDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE Users ADD COLUMN mobileNumber TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE Users ADD COLUMN authSource TEXT NOT NULL DEFAULT 'LOCAL'")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_Users_mobileNumber ON Users (mobileNumber)")
+            }
+        }
+
         fun getInstance(context: Context): BhoomgaadiDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: buildDatabase(context.applicationContext).also { INSTANCE = it }
@@ -147,7 +155,7 @@ abstract class BhoomgaadiDatabase : RoomDatabase() {
                 BhoomgaadiDatabase::class.java,
                 DB_NAME
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         super.onCreate(db)

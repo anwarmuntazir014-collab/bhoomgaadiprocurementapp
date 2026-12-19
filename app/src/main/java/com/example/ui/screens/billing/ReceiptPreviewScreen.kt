@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
@@ -19,14 +20,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.BillStatus
-import com.example.pdf.BillPdfGenerator
 import com.example.pdf.PdfPrintShareHelper
 import com.example.ui.components.*
 import com.example.ui.i18n.LocalAppStrings
@@ -34,6 +33,8 @@ import com.example.ui.screens.history.HistoryViewModel
 import com.example.ui.theme.*
 import kotlinx.coroutines.launch
 import java.io.File
+
+private val WhatsAppGreen = Color(0xFF1FAF38)
 
 @Composable
 fun ReceiptPreviewScreen(
@@ -69,42 +70,75 @@ fun ReceiptPreviewScreen(
         snackbarHostState = snackbarHostState,
         bottomBar = {
             Surface(color = CardWhite, shadowElevation = 6.dp) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FieldActionButton(
-                        text = "Print",
-                        icon = Icons.Filled.Print,
-                        color = SecondaryBlue,
-                        testTag = "receipt_preview_print_btn",
-                        modifier = Modifier.weight(1f),
+                        text = strings.shareOnWhatsApp,
+                        icon = Icons.Filled.Chat,
+                        color = WhatsAppGreen,
+                        testTag = "receipt_preview_whatsapp_btn",
+                        modifier = Modifier.fillMaxWidth(),
                         onClick = {
-                            val num = bill?.header?.billNumber ?: "Receipt"
-                            ensurePdf { PdfPrintShareHelper.printPdf(context, it, num) }
+                            val current = bill ?: return@FieldActionButton
+                            val h = current.header
+                            val caption = "${strings.brandName} • ${strings.billNumber}: ${h.billNumber}\n" +
+                                "${strings.farmerNameLabel}: ${h.farmerNameSnapshot}\n" +
+                                "${strings.dateLabel}: ${formatShortDate(h.billDateMillis)}\n" +
+                                "${strings.totalPayable}: ${formatCurrency(h.totalAmountInr)}"
+                            ensurePdf { file ->
+                                val opened = PdfPrintShareHelper.sharePdfToWhatsApp(
+                                    context = context,
+                                    file = file,
+                                    caption = caption,
+                                    fallbackChooserTitle = strings.sharePdf
+                                )
+                                if (!opened) {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(strings.whatsAppFallbackNotice)
+                                    }
+                                }
+                            }
                         }
                     )
-                    FieldActionButton(
-                        text = "Share",
-                        icon = Icons.Filled.Share,
-                        color = BhoomgaadiGreen,
-                        testTag = "receipt_preview_share_btn",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            val num = bill?.header?.billNumber ?: "Receipt"
-                            ensurePdf { PdfPrintShareHelper.shareFile(context, it, "application/pdf", "Share $num.pdf") }
-                        }
-                    )
-                    FieldActionButton(
-                        text = "Close",
-                        color = SlateTileBg,
-                        contentColor = TextPrimary,
-                        modifier = Modifier.weight(0.8f),
-                        onClick = onClose
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FieldActionButton(
+                            text = strings.printReceipt,
+                            icon = Icons.Filled.Print,
+                            color = SecondaryBlue,
+                            testTag = "receipt_preview_print_btn",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                val num = bill?.header?.billNumber ?: "Receipt"
+                                ensurePdf { PdfPrintShareHelper.printPdf(context, it, num) }
+                            }
+                        )
+                        FieldActionButton(
+                            text = strings.sharePdf,
+                            icon = Icons.Filled.Share,
+                            color = BhoomgaadiGreen,
+                            testTag = "receipt_preview_share_btn",
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                val num = bill?.header?.billNumber ?: "Receipt"
+                                ensurePdf { PdfPrintShareHelper.shareFile(context, it, "application/pdf", "${strings.sharePdf}: $num.pdf") }
+                            }
+                        )
+                        FieldActionButton(
+                            text = strings.close,
+                            color = SlateTileBg,
+                            contentColor = TextPrimary,
+                            modifier = Modifier.weight(0.75f),
+                            onClick = onClose
+                        )
+                    }
                 }
             }
         }
@@ -132,7 +166,6 @@ fun ReceiptPreviewScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(14.dp)
             ) {
-                // Physical Bill Card matching Layout 2 Screen 10 & Layout 3 Screen 7
                 Card(
                     shape = RoundedCornerShape(6.dp),
                     colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -146,11 +179,11 @@ fun ReceiptPreviewScreen(
                         ) {
                             Spacer(Modifier.width(48.dp))
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("BHOOMGAADI", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = BhoomgaadiDarkGreen)
-                                Text("FARMER PROCUREMENT", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Text(strings.brandName.uppercase(), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = BhoomgaadiDarkGreen)
+                                Text(strings.brandSubtitle.uppercase(), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
                             Text(
-                                text = if (h.revisionNumber > 0) "Rev ${h.revisionNumber}" else "Farmer Copy",
+                                text = if (h.revisionNumber > 0) "${strings.revisionLabel} ${h.revisionNumber}" else strings.farmerCopy,
                                 fontSize = 11.sp,
                                 color = TextSecondary
                             )
@@ -160,7 +193,7 @@ fun ReceiptPreviewScreen(
                             Spacer(Modifier.height(6.dp))
                             Surface(color = DangerLightRed, modifier = Modifier.fillMaxWidth()) {
                                 Text(
-                                    "CANCELLED / VOID",
+                                    BillStatus.CANCELLED.labelFor(strings.language).uppercase(),
                                     color = DangerRed,
                                     fontWeight = FontWeight.Bold,
                                     textAlign = TextAlign.Center,
@@ -174,21 +207,20 @@ fun ReceiptPreviewScreen(
                         Spacer(Modifier.height(8.dp))
 
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Bill No.: ${h.billNumber}", fontFamily = JetBrainsMono, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            Text("Date: ${formatShortDate(h.billDateMillis)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("${strings.billNumber}: ${h.billNumber}", fontFamily = JetBrainsMono, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text("${strings.dateLabel}: ${formatShortDate(h.billDateMillis)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
 
                         Spacer(Modifier.height(8.dp))
-                        ReceiptMetaLine("Farmer Name", h.farmerNameSnapshot)
-                        ReceiptMetaLine("Aadhaar No.", formatAadhaarSpaced(h.farmerAadhaarSnapshot))
-                        ReceiptMetaLine("Village / Block", "${h.farmerVillageSnapshot}, ${h.farmerBlockSnapshot}")
-                        ReceiptMetaLine("Location", h.locationNameSnapshot)
-                        ReceiptMetaLine("Temp. Godown", h.godownNameSnapshot)
-                        ReceiptMetaLine("Permanent Godown", "____________________")
+                        ReceiptMetaLine(strings.farmerNameLabel, h.farmerNameSnapshot)
+                        ReceiptMetaLine(strings.aadhaar12Digit, formatAadhaarSpaced(h.farmerAadhaarSnapshot))
+                        ReceiptMetaLine("${strings.village} / ${strings.block}", "${h.farmerVillageSnapshot}, ${h.farmerBlockSnapshot}")
+                        ReceiptMetaLine(strings.locationLabel, h.locationNameSnapshot)
+                        ReceiptMetaLine(strings.godownLabel, h.godownNameSnapshot)
+                        ReceiptMetaLine(strings.permanentGodown, "____________________")
 
                         Spacer(Modifier.height(10.dp))
 
-                        // Table Header
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -196,11 +228,11 @@ fun ReceiptPreviewScreen(
                                 .padding(horizontal = 6.dp, vertical = 6.dp)
                         ) {
                             Text("#", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(0.5f))
-                            Text("Product", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(2.2f))
-                            Text("Bags", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.8f))
+                            Text(strings.productLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(2.2f))
+                            Text(strings.bagsLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.8f))
                             Text("Wt", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(1.1f))
-                            Text("Rate", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.9f))
-                            Text("Amt", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(1.3f))
+                            Text("₹/kg", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.9f))
+                            Text("₹", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(1.3f))
                         }
 
                         current.items.sortedBy { it.lineOrder }.forEachIndexed { idx, item ->
@@ -225,14 +257,14 @@ fun ReceiptPreviewScreen(
                             horizontalAlignment = Alignment.End,
                             verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Text("Total Bags : ${h.totalBags}", fontSize = 12.sp)
-                            Text("Total Weight (kg) : ${formatQty(h.totalQuantityKg)}", fontSize = 12.sp)
-                            Text("Procurement Amount : ${formatCurrency(procAmt)}", fontSize = 12.sp)
+                            Text("${strings.totalBags} : ${h.totalBags}", fontSize = 12.sp)
+                            Text("${strings.totalWeightKg} : ${formatQty(h.totalQuantityKg)}", fontSize = 12.sp)
+                            Text("${strings.procurementAmount} : ${formatCurrency(procAmt)}", fontSize = 12.sp)
                             if (h.membershipAmountInr > 0.0) {
-                                Text("Membership Amount : ${formatCurrency(h.membershipAmountInr)}", fontSize = 12.sp)
+                                Text("${strings.membershipFeeLabel} : ${formatCurrency(h.membershipAmountInr)}", fontSize = 12.sp)
                             }
                             Text(
-                                "Total Payable : ${formatCurrency(h.totalAmountInr)}",
+                                "${strings.totalPayable} : ${formatCurrency(h.totalAmountInr)}",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = BhoomgaadiDarkGreen
@@ -244,19 +276,12 @@ fun ReceiptPreviewScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            SigBlock("Farmer Signature")
-                            SigBlock("Quality Manager")
-                            SigBlock("Authorized Signatory")
+                            SigBlock(strings.farmerSignature)
+                            SigBlock(strings.qualityManager)
+                            SigBlock(strings.authorizedSignatory)
                         }
                     }
                 }
-
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "Offline PDF: ${h.publicPdfDisplayPath.ifBlank { "${BillPdfGenerator.PUBLIC_FOLDER_DISPLAY}/${h.billNumber}.pdf" }}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextSecondary
-                )
             }
         }
     }
@@ -265,16 +290,16 @@ fun ReceiptPreviewScreen(
 @Composable
 private fun ReceiptMetaLine(label: String, value: String) {
     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 1.5.dp)) {
-        Text(label, fontSize = 12.sp, color = TextSecondary, modifier = Modifier.width(120.dp))
-        Text(": $value", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Text(label, fontSize = 11.5.sp, color = TextSecondary, modifier = Modifier.width(120.dp))
+        Text(": $value", fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
     }
 }
 
 @Composable
 private fun SigBlock(label: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        HorizontalDivider(modifier = Modifier.width(88.dp), color = TextPrimary)
+        Box(modifier = Modifier.width(86.dp).height(1.dp).background(TextPrimary))
         Spacer(Modifier.height(3.dp))
-        Text(label, fontSize = 10.sp, color = TextSecondary)
+        Text(label, fontSize = 10.sp, color = TextSecondary, textAlign = TextAlign.Center)
     }
 }

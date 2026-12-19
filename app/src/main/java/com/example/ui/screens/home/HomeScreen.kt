@@ -39,8 +39,10 @@ import com.example.ui.theme.*
 fun HomeScreen(
     currentUser: UserEntity,
     currentLanguage: AppLanguage,
+    farmerCount: Int = 0,
     onToggleLanguage: () -> Unit,
     onSearchFarmer: () -> Unit,
+    onOpenFarmerDirectory: () -> Unit,
     onAddFarmer: () -> Unit,
     onOpenDashboard: () -> Unit,
     onOpenHistory: () -> Unit,
@@ -52,7 +54,7 @@ fun HomeScreen(
 
     BhoomgaadiScaffold(
         title = strings.appTitle,
-        subtitle = "${currentUser.displayName} • ${if (currentLanguage == AppLanguage.HINDI) currentUser.role.hindiLabel else currentUser.role.label}",
+        subtitle = "${currentUser.displayName} • ${currentUser.role.labelFor(currentLanguage)}",
         actions = {
             LanguageToggleChip(currentLanguage = currentLanguage, onToggle = onToggleLanguage)
         }
@@ -70,9 +72,8 @@ fun HomeScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(11.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Brand Header matching Layouts 1-3
                 Box(
                     modifier = Modifier
                         .size(64.dp)
@@ -105,7 +106,7 @@ fun HomeScreen(
                             color = TextSecondary
                         )
                         StatusPill(
-                            text = if (currentUser.role == UserRole.ADMIN) "ADMIN" else "OFFICER",
+                            text = currentUser.role.labelFor(currentLanguage),
                             bgColor = if (currentUser.role == UserRole.ADMIN) BhoomgaadiLightGreen else SecondaryLightBlue,
                             fgColor = if (currentUser.role == UserRole.ADMIN) BhoomgaadiDarkGreen else SecondaryBlue
                         )
@@ -114,7 +115,6 @@ fun HomeScreen(
 
                 Spacer(Modifier.height(4.dp))
 
-                // Exact Simple Vertical Color-Coded Menu Buttons from Layouts 1-3
                 HomeMenuButton(
                     text = strings.searchFarmer,
                     icon = Icons.Filled.Search,
@@ -122,6 +122,16 @@ fun HomeScreen(
                     contentColor = Color.White,
                     testTag = "home_btn_search_farmer",
                     onClick = onSearchFarmer
+                )
+
+                HomeMenuButton(
+                    text = strings.farmerDirectory,
+                    icon = Icons.Filled.Groups,
+                    containerColor = BhoomgaadiDarkGreen,
+                    contentColor = Color.White,
+                    badgeText = if (farmerCount > 0) farmerCount.toString() else null,
+                    testTag = "home_btn_farmer_directory",
+                    onClick = onOpenFarmerDirectory
                 )
 
                 HomeMenuButton(
@@ -179,9 +189,9 @@ fun HomeScreen(
                     onClick = onLogout
                 )
 
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Version 2.0 • ${currentUser.username} (${currentUser.role.label})",
+                    text = "${strings.versionLabel} • ${currentUser.mobileNumber.ifBlank { currentUser.username }} (${currentUser.role.labelFor(currentLanguage)})",
                     style = MaterialTheme.typography.labelMedium,
                     color = TextSecondary
                 )
@@ -197,6 +207,7 @@ private fun HomeMenuButton(
     containerColor: Color,
     contentColor: Color,
     borderColor: Color? = null,
+    badgeText: String? = null,
     testTag: String,
     onClick: () -> Unit
 ) {
@@ -221,5 +232,20 @@ private fun HomeMenuButton(
             fontSize = 16.sp,
             fontWeight = FontWeight.SemiBold
         )
+        if (!badgeText.isNullOrBlank()) {
+            Spacer(Modifier.width(10.dp))
+            Surface(
+                color = Color.White.copy(alpha = 0.22f),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(
+                    text = badgeText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = contentColor,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+            }
+        }
     }
 }

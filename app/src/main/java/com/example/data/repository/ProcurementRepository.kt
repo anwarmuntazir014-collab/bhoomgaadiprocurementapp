@@ -10,7 +10,9 @@ import com.example.domain.model.*
 import com.example.export.ExcelFarmerImporter
 import com.example.export.FarmerImportSummary
 import com.example.pdf.BillPdfGenerator
+import com.example.sync.DriveService
 import com.example.sync.DriveUploadWorker
+import com.example.sync.PeriodicDriveSyncWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -27,83 +29,345 @@ class ProcurementRepository(
     private val db: BhoomgaadiDatabase get() = dbProvider()
     private val excelImporter = ExcelFarmerImporter(context, dbProvider)
 
-    // ==================== AUTH & USERS ====================
+    // ==================== AUTH & USERS (Mobile + Password | Google Sheet + Offline Panel) ====================
     fun observeAllUsers(): Flow<List<UserEntity>> = db.userDao().observeAllUsers()
     fun observeActiveUsers(): Flow<List<UserEntity>> = db.userDao().observeActiveUsers()
+
+    suspend fun hasAnyUsers(): Boolean = withContext(Dispatchers.IO) {
+        db.userDao().countAllUsers() > 0
+    }
 
     suspend fun hasAnyAdmin(): Boolean = withContext(Dispatchers.IO) {
         db.userDao().countActiveByRole(UserRole.ADMIN) > 0
     }
 
-    suspend fun createInitialAdmin(username: String, displayName: String, pin: String): Result<UserEntity> =
+    fun getLoginLockoutRemainingSeconds(): Int {
+        val remainMs = prefs.loginLockoutUntilMillis - System.currentTimeMillis()
+        return if (remainMs > 0L) ((remainMs + 999L) / 1000L).toInt() else 0
+    }
+
+    fun saveCenterConnection(webhookUrl: String, secret: String, rootFolderId: String): Result<Unit> = runCatching {
+        if (webhookUrl.isNotBlank()) {
+            DriveService().validateWebhookUrl(webhookUrl)
+        }
+        prefs.driveWebhookUrl = webhookUrl.trim()
+        prefs.driveSyncSecret = secret.trim()
+        prefs.driveRootFolderId = rootFolderId.trim()
+        if (prefs.isDriveConfigured && prefs.periodicDriveSyncEnabled) {
+            PeriodicDriveSyncWorker.schedule(context)
+        }
+    }
+
+    suspend fun testCenterConnection(webhookUrl: String, secret: String, rootFolderId: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            DriveService().testConnection(webhookUrl, secret, rootFolderId)
+        }
+
+    /**
+     * Authenticates an authorized officer or Admin using 10-digit Mobile Number + Password (min 6 chars).
+     * Strategy:
+     * 1) Respects 5-attempt cooldown timer (30s) to deter casual guessing.
+     * 2) When Google Sheet Web App is configured, verifies against the Sheet first so newly added
+     *    officers work on any phone and remotely blocked officers (Active = NO) are denied immediately.
+     * 3) Falls back cleanly to the local salted PBKDF2 hash cache when offline.
+     * 4) For existing v2 devices upgrading cleanly, also supports matching a legacy username with PIN/password.
+     */
+    suspend fun authenticateUser(mobileOrUsername: String, password: String): Result<UserEntity> =
         withContext(Dispatchers.IO) {
             runCatching {
-                if (db.userDao().countActiveByRole(UserRole.ADMIN) > 0) {
-                    throw IllegalStateException("An Admin account already exists.")
+                val lockSec = getLoginLockoutRemainingSeconds()
+                if (lockSec > 0) {
+                    throw IllegalStateException("Too many wrong attempts. Please wait ${lockSec}s and try again.")
                 }
-                createUserInternal(
-                    username = username,
-                    displayName = displayName,
-                    role = UserRole.ADMIN,
-                    pin = pin,
-                    actorName = displayName.ifBlank { username }
-                )
+
+                val rawId = mobileOrUsername.trim()
+                val digits = rawId.filter { it.isDigit() }
+                val isMobile = digits.length == 10
+                if (rawId.isBlank() || password.length < 4) {
+                    throw IllegalArgumentException("Enter valid 10-digit mobile number and password (min 6 characters).")
+                }
+
+                val driveService = DriveService()
+                val canQuerySheet = isMobile && prefs.isDriveConfigured
+
+                // Step A: Try Google Sheet verification first when connected
+                if (canQuerySheet) {
+                    if (password.length >= 6) {
+                        val remoteRes = driveService.authenticateWithSheet(
+                            webhookUrl = prefs.driveWebhookUrl,
+                            secret = prefs.driveSyncSecret,
+                            mobileNumber = digits,
+                            password = password
+                        )
+                        if (remoteRes.isSuccess) {
+                            val remoteUser = remoteRes.getOrThrow()
+                            val existing = db.userDao().getUserByMobile(digits)
+                                ?: db.userDao().getUserByUsername("u_$digits")
+                            val salt = PinSecurity.generateSaltHex()
+                            val hash = PinSecurity.hashPin(password, salt)
+                            val now = System.currentTimeMillis()
+                            val saved = if (existing != null) {
+                                val updated = existing.copy(
+                                    displayName = remoteUser.name.ifBlank { existing.displayName },
+                                    role = remoteUser.role,
+                                    pinSalt = salt,
+                                    pinHash = hash,
+                                    isActive = remoteUser.isActive,
+                                    mobileNumber = digits,
+                                    authSource = "SHEET",
+                                    updatedAt = now
+                                )
+                                db.userDao().updateUser(updated)
+                                updated
+                            } else {
+                                val inserted = UserEntity(
+                                    userUuid = UUID.randomUUID().toString(),
+                                    username = "u_$digits",
+                                    displayName = remoteUser.name.ifBlank { digits },
+                                    role = remoteUser.role,
+                                    pinSalt = salt,
+                                    pinHash = hash,
+                                    isActive = remoteUser.isActive,
+                                    createdAt = now,
+                                    updatedAt = now,
+                                    mobileNumber = digits,
+                                    authSource = "SHEET"
+                                )
+                                db.userDao().insertUser(inserted)
+                                inserted
+                            }
+                            clearLoginFailures()
+                            prefs.operatorName = saved.displayName.ifBlank { saved.mobileNumber }
+                            return@runCatching saved
+                        } else {
+                            val msg = remoteRes.exceptionOrNull()?.message.orEmpty()
+                            // Explicit rejection from Sheet (wrong password, deactivated, or not listed)
+                            val isExplicitRejection = msg.contains("Invalid", ignoreCase = true) ||
+                                msg.contains("deactivated", ignoreCase = true) ||
+                                msg.contains("not in the Authorized", ignoreCase = true)
+                            if (isExplicitRejection) {
+                                // If local user exists with matching Sheet deactivation, deactivate locally too
+                                if (msg.contains("deactivated", ignoreCase = true)) {
+                                    db.userDao().getUserByMobile(digits)?.let { local ->
+                                        db.userDao().updateUser(local.copy(isActive = false, updatedAt = System.currentTimeMillis()))
+                                    }
+                                    throw IllegalStateException(msg)
+                                }
+                                // Fall through to local check only if user is a LOCAL offline-created user
+                                val localCheck = db.userDao().getUserByMobile(digits)
+                                if (localCheck == null || localCheck.authSource == "SHEET") {
+                                    recordLoginFailure()
+                                    throw IllegalArgumentException(msg.ifBlank { "Invalid mobile number or password." })
+                                }
+                            }
+                            // Otherwise likely offline / transient network issue -> fall back to local cache below
+                        }
+                    }
+                }
+
+                // Step B: Local offline authentication (cached Sheet users + Admin offline users + legacy v2 accounts)
+                val localUser = (if (isMobile) db.userDao().getUserByMobile(digits) else null)
+                    ?: db.userDao().getUserByUsername(rawId)
+                if (localUser == null) {
+                    recordLoginFailure()
+                    if (isMobile && !prefs.isDriveConfigured && db.userDao().countAllUsers() == 0) {
+                        throw IllegalStateException("Center Drive URL is not linked yet. Tap 'Center Connection Setup' below first.")
+                    }
+                    throw IllegalArgumentException("Invalid mobile number or password.")
+                }
+                if (!localUser.isActive) {
+                    throw IllegalStateException("This user account has been disabled by Admin.")
+                }
+                if (!PinSecurity.verifyPin(password, localUser.pinSalt, localUser.pinHash)) {
+                    recordLoginFailure()
+                    throw IllegalArgumentException("Invalid mobile number or password.")
+                }
+
+                // Transparently upgrade legacy SHA-256 hash to PBKDF2WithHmacSHA256
+                val finalUser = if (PinSecurity.isLegacyHash(localUser.pinHash)) {
+                    val newSalt = PinSecurity.generateSaltHex()
+                    val newHash = PinSecurity.hashPin(password, newSalt)
+                    val upgraded = localUser.copy(
+                        pinSalt = newSalt,
+                        pinHash = newHash,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                    db.userDao().updateUser(upgraded)
+                    upgraded
+                } else {
+                    localUser
+                }
+
+                clearLoginFailures()
+                prefs.operatorName = finalUser.displayName.ifBlank { finalUser.username }
+                finalUser
             }
         }
 
-    suspend fun authenticateUser(username: String, pin: String): Result<UserEntity> = withContext(Dispatchers.IO) {
-        runCatching {
-            val cleanUser = username.trim()
-            if (cleanUser.isBlank() || pin.length != 4) {
-                throw IllegalArgumentException("Enter username and 4-digit PIN.")
-            }
-            val user = db.userDao().getUserByUsername(cleanUser)
-                ?: throw IllegalArgumentException("Invalid username or PIN.")
-            if (!user.isActive) {
-                throw IllegalStateException("This user account has been disabled by Admin.")
-            }
-            if (!PinSecurity.verifyPin(pin, user.pinSalt, user.pinHash)) {
-                throw IllegalArgumentException("Invalid username or PIN.")
-            }
-            prefs.operatorName = user.displayName.ifBlank { user.username }
-            user
+    private fun recordLoginFailure() {
+        val next = prefs.failedLoginAttempts + 1
+        if (next >= 5) {
+            prefs.failedLoginAttempts = 0
+            prefs.loginLockoutUntilMillis = System.currentTimeMillis() + 30_000L
+        } else {
+            prefs.failedLoginAttempts = next
         }
+    }
+
+    private fun clearLoginFailures() {
+        prefs.failedLoginAttempts = 0
+        prefs.loginLockoutUntilMillis = 0L
+    }
+
+    suspend fun refreshSheetUsersStatus(): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!prefs.isDriveConfigured) {
+                throw IllegalStateException("Drive / Google Sheet connection is not configured.")
+            }
+            val sheetUsers = db.userDao().getSheetUsersOnce()
+            if (sheetUsers.isEmpty()) return@runCatching 0
+            val map = DriveService().checkUsersStatus(
+                webhookUrl = prefs.driveWebhookUrl,
+                secret = prefs.driveSyncSecret,
+                mobileNumbers = sheetUsers.map { it.mobileNumber }
+            ).getOrThrow()
+            var updatedCount = 0
+            val now = System.currentTimeMillis()
+            for (local in sheetUsers) {
+                val remote = map[local.mobileNumber] ?: continue
+                if (remote.isActive != local.isActive || remote.role != local.role || remote.name != local.displayName) {
+                    db.userDao().updateUser(
+                        local.copy(
+                            isActive = remote.isActive,
+                            role = remote.role,
+                            displayName = remote.name.ifBlank { local.displayName },
+                            updatedAt = now
+                        )
+                    )
+                    updatedCount++
+                }
+            }
+            updatedCount
+        }
+    }
+
+    suspend fun isCurrentUserStillActive(userUuid: String): Boolean = withContext(Dispatchers.IO) {
+        db.userDao().getUserByUuid(userUuid)?.isActive == true
     }
 
     suspend fun adminCreateUser(
         actor: UserEntity,
-        username: String,
+        mobileNumber: String,
         displayName: String,
         role: UserRole,
-        pin: String
+        password: String,
+        syncToSheet: Boolean = false
     ): Result<UserEntity> = withContext(Dispatchers.IO) {
         runCatching {
             require(actor.role == UserRole.ADMIN) { "Only Admin can create user accounts." }
-            createUserInternal(username, displayName, role, pin, actor.displayName)
+            val cleanMobile = mobileNumber.filter { it.isDigit() }
+            require(cleanMobile.length == 10) { "Enter a valid 10-digit mobile number." }
+            require(displayName.trim().length >= 2) { "Enter full name." }
+            require(password.length >= 6) { "Password must be at least 6 characters." }
+            if (db.userDao().getUserByMobile(cleanMobile) != null) {
+                throw IllegalStateException("Mobile number '$cleanMobile' already exists.")
+            }
+
+            var syncedSource = "LOCAL"
+            if (syncToSheet && prefs.isDriveConfigured) {
+                val sheetRes = DriveService().upsertUserInSheet(
+                    webhookUrl = prefs.driveWebhookUrl,
+                    secret = prefs.driveSyncSecret,
+                    mobileNumber = cleanMobile,
+                    name = displayName.trim(),
+                    role = role,
+                    password = password,
+                    isActive = true
+                )
+                if (sheetRes.isSuccess) syncedSource = "SHEET"
+            }
+
+            val salt = PinSecurity.generateSaltHex()
+            val hash = PinSecurity.hashPin(password, salt)
+            val now = System.currentTimeMillis()
+            val entity = UserEntity(
+                userUuid = UUID.randomUUID().toString(),
+                username = "u_$cleanMobile",
+                displayName = displayName.trim(),
+                role = role,
+                pinSalt = salt,
+                pinHash = hash,
+                isActive = true,
+                createdAt = now,
+                updatedAt = now,
+                mobileNumber = cleanMobile,
+                authSource = syncedSource
+            )
+            db.userDao().insertUser(entity)
+            logAudit(
+                actionType = AuditActionType.USER_MANAGED,
+                entityType = "User",
+                entityId = entity.userUuid,
+                summary = "Account created: ${entity.displayName} ($cleanMobile, ${role.label})",
+                actorOverride = actor.displayName
+            )
+            entity
         }
     }
 
-    suspend fun adminResetUserPin(actor: UserEntity, targetUserUuid: String, newPin: String): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                require(actor.role == UserRole.ADMIN) { "Only Admin can reset user PINs." }
-                require(newPin.length == 4 && newPin.all { it.isDigit() }) { "PIN must be exactly 4 digits." }
-                val user = db.userDao().getUserByUuid(targetUserUuid)
-                    ?: throw IllegalStateException("User not found.")
-                val salt = PinSecurity.generateSaltHex()
-                val hash = PinSecurity.hashPin(newPin, salt)
-                db.userDao().updateUser(
-                    user.copy(pinSalt = salt, pinHash = hash, updatedAt = System.currentTimeMillis())
-                )
-                logAudit(
-                    actionType = AuditActionType.USER_MANAGED,
-                    entityType = "User",
-                    entityId = user.userUuid,
-                    summary = "PIN reset for ${user.username} (${user.role.label})",
-                    actorOverride = actor.displayName
-                )
+    suspend fun adminResetUserPassword(
+        actor: UserEntity,
+        targetUserUuid: String,
+        newMobileNumber: String?,
+        newPassword: String,
+        syncToSheet: Boolean = false
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(actor.role == UserRole.ADMIN) { "Only Admin can reset passwords." }
+            require(newPassword.length >= 6) { "Password must be at least 6 characters." }
+            val user = db.userDao().getUserByUuid(targetUserUuid)
+                ?: throw IllegalStateException("User not found.")
+            val cleanMobile = newMobileNumber?.filter { it.isDigit() }?.takeIf { it.length == 10 }
+                ?: user.mobileNumber
+            if (cleanMobile.length == 10) {
+                val other = db.userDao().getUserByMobile(cleanMobile)
+                if (other != null && other.userUuid != user.userUuid) {
+                    throw IllegalStateException("Mobile number '$cleanMobile' is already assigned to another user.")
+                }
             }
+            val salt = PinSecurity.generateSaltHex()
+            val hash = PinSecurity.hashPin(newPassword, salt)
+            var nextSource = user.authSource
+            if (syncToSheet && cleanMobile.length == 10 && prefs.isDriveConfigured) {
+                val res = DriveService().upsertUserInSheet(
+                    webhookUrl = prefs.driveWebhookUrl,
+                    secret = prefs.driveSyncSecret,
+                    mobileNumber = cleanMobile,
+                    name = user.displayName,
+                    role = user.role,
+                    password = newPassword,
+                    isActive = user.isActive
+                )
+                if (res.isSuccess) nextSource = "SHEET"
+            }
+            db.userDao().updateUser(
+                user.copy(
+                    mobileNumber = cleanMobile,
+                    pinSalt = salt,
+                    pinHash = hash,
+                    authSource = nextSource,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+            logAudit(
+                actionType = AuditActionType.USER_MANAGED,
+                entityType = "User",
+                entityId = user.userUuid,
+                summary = "Password reset for ${user.displayName} (${cleanMobile.ifBlank { user.username }})",
+                actorOverride = actor.displayName
+            )
         }
+    }
 
     suspend fun adminToggleUserActive(actor: UserEntity, targetUserUuid: String): Result<Unit> =
         withContext(Dispatchers.IO) {
@@ -115,54 +379,27 @@ class ProcurementRepository(
                     throw IllegalStateException("You cannot disable your own active Admin account.")
                 }
                 val nextActive = !user.isActive
+                if (user.mobileNumber.length == 10 && prefs.isDriveConfigured) {
+                    DriveService().upsertUserInSheet(
+                        webhookUrl = prefs.driveWebhookUrl,
+                        secret = prefs.driveSyncSecret,
+                        mobileNumber = user.mobileNumber,
+                        name = user.displayName,
+                        role = user.role,
+                        password = null,
+                        isActive = nextActive
+                    )
+                }
                 db.userDao().updateUser(user.copy(isActive = nextActive, updatedAt = System.currentTimeMillis()))
                 logAudit(
                     actionType = AuditActionType.USER_MANAGED,
                     entityType = "User",
                     entityId = user.userUuid,
-                    summary = "${user.username} marked ${if (nextActive) "Active" else "Disabled"}",
+                    summary = "${user.displayName} marked ${if (nextActive) "Active" else "Disabled"}",
                     actorOverride = actor.displayName
                 )
             }
         }
-
-    private suspend fun createUserInternal(
-        username: String,
-        displayName: String,
-        role: UserRole,
-        pin: String,
-        actorName: String
-    ): UserEntity {
-        val cleanUser = username.trim()
-        require(cleanUser.length >= 3) { "Username must be at least 3 characters." }
-        require(pin.length == 4 && pin.all { it.isDigit() }) { "PIN must be exactly 4 digits." }
-        if (db.userDao().getUserByUsername(cleanUser) != null) {
-            throw IllegalStateException("Username '$cleanUser' already exists.")
-        }
-        val salt = PinSecurity.generateSaltHex()
-        val hash = PinSecurity.hashPin(pin, salt)
-        val now = System.currentTimeMillis()
-        val entity = UserEntity(
-            userUuid = UUID.randomUUID().toString(),
-            username = cleanUser,
-            displayName = displayName.trim().ifBlank { cleanUser },
-            role = role,
-            pinSalt = salt,
-            pinHash = hash,
-            isActive = true,
-            createdAt = now,
-            updatedAt = now
-        )
-        db.userDao().insertUser(entity)
-        logAudit(
-            actionType = AuditActionType.USER_MANAGED,
-            entityType = "User",
-            entityId = entity.userUuid,
-            summary = "Account created: ${entity.username} (${role.label})",
-            actorOverride = actorName
-        )
-        return entity
-    }
 
     // ==================== GEOGRAPHY CASCADE (Block -> Cluster -> Village) ====================
     fun observeAllBlocks(): Flow<List<BlockEntity>> = db.geoDao().observeAllBlocks()

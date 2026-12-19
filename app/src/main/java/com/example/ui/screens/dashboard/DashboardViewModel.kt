@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.entities.AuditLogEntity
 import com.example.data.local.entities.LocationEntity
 import com.example.data.repository.ProcurementRepository
+import com.example.domain.model.AppLanguage
 import com.example.domain.model.DailyProcurementItem
 import com.example.domain.model.DashboardSummary
 import com.example.domain.model.LocationBreakdownItem
@@ -14,11 +15,14 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
 import java.util.Calendar
 
-enum class DashboardPeriod(val label: String) {
-    THIS_MONTH("This Month"),
-    TODAY("Today"),
-    LAST_7_DAYS("Last 7 Days"),
-    ALL_TIME("All Season")
+enum class DashboardPeriod(val label: String, val hindiLabel: String) {
+    THIS_MONTH("This Month", "इस महीने"),
+    TODAY("Today", "आज"),
+    LAST_7_DAYS("Last 7 Days", "पिछले 7 दिन"),
+    ALL_TIME("All Season", "संपूर्ण सीज़न");
+
+    fun labelFor(language: AppLanguage): String =
+        if (language == AppLanguage.HINDI) hindiLabel else label
 }
 
 class DashboardViewModel(private val repository: ProcurementRepository) : ViewModel() {

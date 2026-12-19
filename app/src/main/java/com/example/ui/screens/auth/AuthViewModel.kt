@@ -7,15 +7,18 @@ import com.example.data.local.entities.UserEntity
 import com.example.data.repository.ProcurementRepository
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.UserRole
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
 data class AuthUiState(
     val isLoading: Boolean = true,
-    val needsInitialAdminSetup: Boolean = false,
+    val isCenterLinked: Boolean = false,
+    val hasCachedUsers: Boolean = false,
     val currentUser: UserEntity? = null,
     val errorMessage: String? = null,
-    val isBusy: Boolean = false
+    val isBusy: Boolean = false,
+    val lockoutSecondsRemaining: Int = 0
 )
 
 class AuthViewModel(private val repository: ProcurementRepository) : ViewModel() {
@@ -32,18 +35,45 @@ class AuthViewModel(private val repository: ProcurementRepository) : ViewModel()
     val activeUsers: StateFlow<List<UserEntity>> = repository.observeActiveUsers()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val prefs get() = repository.prefs
+
     init {
-        refreshAdminSetupState()
+        refreshState()
     }
 
-    fun refreshAdminSetupState() {
+    fun refreshState() {
         viewModelScope.launch {
-            val hasAdmin = repository.hasAnyAdmin()
+            val hasUsers = repository.hasAnyUsers()
+            val lockSec = repository.getLoginLockoutRemainingSeconds()
             _uiState.update {
                 it.copy(
                     isLoading = false,
-                    needsInitialAdminSetup = !hasAdmin
+                    isCenterLinked = repository.prefs.isDriveConfigured,
+                    hasCachedUsers = hasUsers,
+                    lockoutSecondsRemaining = lockSec
                 )
+            }
+            if (lockSec > 0) startLockoutTicker()
+            // Re-check remote deactivation silently if a user is already logged in
+            val loggedIn = _uiState.value.currentUser
+            if (loggedIn != null && !repository.isCurrentUserStillActive(loggedIn.userUuid)) {
+                _uiState.update {
+                    it.copy(
+                        currentUser = null,
+                        errorMessage = "Your account was deactivated by Admin."
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startLockoutTicker() {
+        viewModelScope.launch {
+            while (true) {
+                val remain = repository.getLoginLockoutRemainingSeconds()
+                _uiState.update { it.copy(lockoutSecondsRemaining = remain) }
+                if (remain <= 0) break
+                delay(1000L)
             }
         }
     }
@@ -63,57 +93,61 @@ class AuthViewModel(private val repository: ProcurementRepository) : ViewModel()
         _uiState.update { it.copy(errorMessage = null) }
     }
 
-    fun createInitialAdmin(username: String, displayName: String, pin: String, confirmPin: String) {
-        if (pin.length != 4 || !pin.all { it.isDigit() }) {
-            _uiState.update { it.copy(errorMessage = "PIN must be exactly 4 digits.") }
-            return
+    fun saveCenterConnection(
+        webhookUrl: String,
+        secret: String,
+        rootFolderId: String,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        val res = repository.saveCenterConnection(webhookUrl, secret, rootFolderId)
+        if (res.isSuccess) {
+            _uiState.update {
+                it.copy(
+                    isCenterLinked = repository.prefs.isDriveConfigured,
+                    errorMessage = null
+                )
+            }
         }
-        if (pin != confirmPin) {
-            _uiState.update { it.copy(errorMessage = "PIN and Confirm PIN do not match.") }
-            return
-        }
+        onResult(res)
+    }
+
+    fun testCenterConnection(
+        webhookUrl: String,
+        secret: String,
+        rootFolderId: String,
+        onResult: (Result<String>) -> Unit
+    ) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-            val result = repository.createInitialAdmin(username, displayName, pin)
-            result.fold(
-                onSuccess = { admin ->
-                    repository.prefs.operatorName = admin.displayName
-                    _uiState.update {
-                        it.copy(
-                            isBusy = false,
-                            needsInitialAdminSetup = false,
-                            currentUser = admin,
-                            errorMessage = null
-                        )
-                    }
-                },
-                onFailure = { err ->
-                    _uiState.update {
-                        it.copy(isBusy = false, errorMessage = err.message ?: "Unable to create Admin account.")
-                    }
-                }
-            )
+            onResult(repository.testCenterConnection(webhookUrl, secret, rootFolderId))
         }
     }
 
-    fun login(username: String, pin: String) {
+    fun login(mobileOrUsername: String, password: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-            val result = repository.authenticateUser(username, pin)
+            val result = repository.authenticateUser(mobileOrUsername, password)
             result.fold(
                 onSuccess = { user ->
                     _uiState.update {
                         it.copy(
                             isBusy = false,
+                            hasCachedUsers = true,
                             currentUser = user,
-                            errorMessage = null
+                            errorMessage = null,
+                            lockoutSecondsRemaining = 0
                         )
                     }
                 },
                 onFailure = { err ->
+                    val lockSec = repository.getLoginLockoutRemainingSeconds()
                     _uiState.update {
-                        it.copy(isBusy = false, errorMessage = err.message ?: "Login failed.")
+                        it.copy(
+                            isBusy = false,
+                            errorMessage = err.message ?: "Login failed.",
+                            lockoutSecondsRemaining = lockSec
+                        )
                     }
+                    if (lockSec > 0) startLockoutTicker()
                 }
             )
         }
@@ -121,26 +155,33 @@ class AuthViewModel(private val repository: ProcurementRepository) : ViewModel()
 
     fun logout() {
         _uiState.update { it.copy(currentUser = null, errorMessage = null) }
-        refreshAdminSetupState()
+        refreshState()
     }
 
     fun adminAddUser(
-        username: String,
+        mobileNumber: String,
         displayName: String,
         role: UserRole,
-        pin: String,
+        password: String,
+        syncToSheet: Boolean,
         onResult: (Result<UserEntity>) -> Unit
     ) {
         val actor = _uiState.value.currentUser ?: return
         viewModelScope.launch {
-            onResult(repository.adminCreateUser(actor, username, displayName, role, pin))
+            onResult(repository.adminCreateUser(actor, mobileNumber, displayName, role, password, syncToSheet))
         }
     }
 
-    fun adminResetPin(targetUuid: String, newPin: String, onResult: (Result<Unit>) -> Unit) {
+    fun adminResetPassword(
+        targetUuid: String,
+        newMobileNumber: String?,
+        newPassword: String,
+        syncToSheet: Boolean,
+        onResult: (Result<Unit>) -> Unit
+    ) {
         val actor = _uiState.value.currentUser ?: return
         viewModelScope.launch {
-            onResult(repository.adminResetUserPin(actor, targetUuid, newPin))
+            onResult(repository.adminResetUserPassword(actor, targetUuid, newMobileNumber, newPassword, syncToSheet))
         }
     }
 
@@ -148,6 +189,22 @@ class AuthViewModel(private val repository: ProcurementRepository) : ViewModel()
         val actor = _uiState.value.currentUser ?: return
         viewModelScope.launch {
             onResult(repository.adminToggleUserActive(actor, targetUuid))
+        }
+    }
+
+    fun refreshSheetUsers(onResult: (Result<Int>) -> Unit) {
+        viewModelScope.launch {
+            val res = repository.refreshSheetUsersStatus()
+            val loggedIn = _uiState.value.currentUser
+            if (loggedIn != null && !repository.isCurrentUserStillActive(loggedIn.userUuid)) {
+                _uiState.update {
+                    it.copy(
+                        currentUser = null,
+                        errorMessage = "Your account was deactivated by Admin."
+                    )
+                }
+            }
+            onResult(res)
         }
     }
 

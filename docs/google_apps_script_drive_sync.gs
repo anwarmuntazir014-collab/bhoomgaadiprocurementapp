@@ -1,25 +1,30 @@
 /**
- * Bhoomgaadi Procurement v2.0 — Permanent Google Drive Auto-Sync Script
+ * Bhoomgaadi Procurement v3.0 — Google Drive Auto-Sync & Authorized Users Script
  *
- * ONE-TIME SETUP (2 minutes):
- * 1. Go to https://script.google.com and click "New project".
- * 2. Delete the default code and paste this entire script.
- * 3. Replace "CHANGE_TO_YOUR_SECRET_KEY" below with your own secret passphrase
- *    (at least 8 characters, e.g., Bhoomgaadi2026#Sync).
- * 4. Optional: Set DEFAULT_ROOT_FOLDER_ID to your Google Drive folder ID
- *    (the ID after /folders/ in the Drive URL), or leave it blank to auto-create
- *    a folder named "Bhoomgaadi_Procurement_Sync" in your Drive.
- * 5. Click "Deploy" -> "New deployment" -> Type: "Web app":
- *      - Execute as: Me (your Gmail)
- *      - Who has access: Anyone
- * 6. Click "Deploy", authorize Drive permission, and copy the Web App URL (ends in /exec).
- * 7. Paste the Web App URL and your Secret Key into the Bhoomgaadi app:
- *    Settings -> General -> Google Drive Sync Settings -> Test Connection -> Save.
+ * ONE-TIME UPDATE / SETUP (2 minutes):
+ * 1. Go to https://script.google.com and open your existing Bhoomgaadi sync project
+ *    (or click "New project").
+ * 2. Replace the code with this script.
+ * 3. Keep your custom SYNC_SECRET (replace "CHANGE_TO_YOUR_SECRET_KEY" below).
+ * 4. Optional: Set DEFAULT_ROOT_FOLDER_ID to your Google Drive folder ID, or leave blank
+ *    to auto-use "Bhoomgaadi_Procurement_Sync".
+ * 5. Click "Deploy" -> "Manage deployments" -> Edit (pencil) -> Version: "New version" -> "Deploy"
+ *    (keeps the exact same Web App URL! If creating fresh: New deployment -> Web app ->
+ *     Execute as: Me, Who has access: Anyone).
+ * 6. On first run, this script auto-creates a Google Sheet named "Bhoomgaadi_Authorized_Users"
+ *    inside your root Drive folder with columns:
+ *      MobileNumber | Name | Role | Password | Active | UpdatedAt
+ *    Add your approved Admins & Officers directly in that Sheet!
+ *      - Role: ADMIN or OFFICER
+ *      - Password: at least 6 characters (never returned to the app)
+ *      - Active: YES or NO (set NO anytime to block an officer remotely)
  */
 
 const SYNC_SECRET = "CHANGE_TO_YOUR_SECRET_KEY";
-const DEFAULT_ROOT_FOLDER_ID = ""; // Optional: paste Drive Folder ID or leave empty
+const DEFAULT_ROOT_FOLDER_ID = "";
 const DEFAULT_ROOT_FOLDER_NAME = "Bhoomgaadi_Procurement_Sync";
+const AUTH_SHEET_FILE_NAME = "Bhoomgaadi_Authorized_Users";
+const AUTH_TAB_NAME = "Authorized_Users";
 const ALLOWED_MIME_TYPES = [
   "application/pdf",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -46,11 +51,102 @@ function doPost(e) {
     const action = String(body.action || "");
 
     if (action === "ping") {
+      getOrCreateAuthSheet(rootFolder);
       return jsonResponse({
         ok: true,
         folderId: rootFolder.getId(),
-        folderName: rootFolder.getName()
+        folderName: rootFolder.getName(),
+        authSheetReady: true
       });
+    }
+
+    if (action === "auth_login") {
+      const mobile = normalizeMobile(String(body.mobileNumber || ""));
+      const password = String(body.password || "");
+      if (mobile.length !== 10 || password.length < 6) {
+        return jsonResponse({ ok: false, error: "Enter valid 10-digit mobile number and password (min 6 chars)." });
+      }
+      const sheet = getOrCreateAuthSheet(rootFolder);
+      const rows = sheet.getDataRange().getValues();
+      for (let i = 1; i < rows.length; i++) {
+        const rowMobile = normalizeMobile(String(rows[i][0] || ""));
+        if (rowMobile === mobile) {
+          const name = String(rows[i][1] || "").trim() || mobile;
+          const role = String(rows[i][2] || "OFFICER").trim().toUpperCase().indexOf("ADMIN") >= 0 ? "ADMIN" : "OFFICER";
+          const storedPassword = String(rows[i][3] || "");
+          const active = isTruthyActive(rows[i][4]);
+          if (!active) {
+            return jsonResponse({ ok: false, error: "This mobile number is deactivated by Admin." });
+          }
+          if (!storedPassword || !constantTimeEquals(password, storedPassword)) {
+            return jsonResponse({ ok: false, error: "Invalid mobile number or password." });
+          }
+          return jsonResponse({
+            ok: true,
+            user: {
+              mobileNumber: rowMobile,
+              name: name,
+              role: role,
+              active: active
+            }
+          });
+        }
+      }
+      return jsonResponse({ ok: false, error: "Mobile number is not in the Authorized Users list." });
+    }
+
+    if (action === "auth_check") {
+      const mobiles = Array.isArray(body.mobileNumbers) ? body.mobileNumbers.map(function (m) { return normalizeMobile(String(m || "")); }) : [];
+      const sheet = getOrCreateAuthSheet(rootFolder);
+      const rows = sheet.getDataRange().getValues();
+      const matched = [];
+      for (let i = 1; i < rows.length; i++) {
+        const rowMobile = normalizeMobile(String(rows[i][0] || ""));
+        if (rowMobile && mobiles.indexOf(rowMobile) >= 0) {
+          matched.push({
+            mobileNumber: rowMobile,
+            name: String(rows[i][1] || "").trim() || rowMobile,
+            role: String(rows[i][2] || "OFFICER").trim().toUpperCase().indexOf("ADMIN") >= 0 ? "ADMIN" : "OFFICER",
+            active: isTruthyActive(rows[i][4])
+          });
+        }
+      }
+      return jsonResponse({ ok: true, users: matched });
+    }
+
+    if (action === "auth_upsert") {
+      const mobile = normalizeMobile(String(body.mobileNumber || ""));
+      const name = String(body.name || "").trim();
+      const role = String(body.role || "OFFICER").trim().toUpperCase().indexOf("ADMIN") >= 0 ? "ADMIN" : "OFFICER";
+      const password = body.password !== undefined && body.password !== null ? String(body.password) : "";
+      const activeStr = body.active === false ? "NO" : "YES";
+      const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || "Asia/Kolkata", "yyyy-MM-dd HH:mm");
+
+      if (mobile.length !== 10 || !name) {
+        return jsonResponse({ ok: false, error: "Valid 10-digit mobile number and name are required." });
+      }
+
+      const sheet = getOrCreateAuthSheet(rootFolder);
+      const rows = sheet.getDataRange().getValues();
+      for (let i = 1; i < rows.length; i++) {
+        const rowMobile = normalizeMobile(String(rows[i][0] || ""));
+        if (rowMobile === mobile) {
+          sheet.getRange(i + 1, 2).setValue(name);
+          sheet.getRange(i + 1, 3).setValue(role);
+          if (password.length >= 6) {
+            sheet.getRange(i + 1, 4).setValue(password);
+          }
+          sheet.getRange(i + 1, 5).setValue(activeStr);
+          sheet.getRange(i + 1, 6).setValue(nowStr);
+          return jsonResponse({ ok: true, updated: true });
+        }
+      }
+
+      if (password.length < 6) {
+        return jsonResponse({ ok: false, error: "Password (min 6 chars) is required for a new user." });
+      }
+      sheet.appendRow(["'" + mobile, name, role, password, activeStr, nowStr]);
+      return jsonResponse({ ok: true, created: true });
     }
 
     if (action === "upload") {
@@ -82,7 +178,6 @@ function doPost(e) {
         }
       }
 
-      // Overwrite existing file with the same name (keeps revised <BillNo>.pdf clean with no duplicates)
       const existing = targetFolder.getFilesByName(fileName);
       while (existing.hasNext()) {
         existing.next().setTrashed(true);
@@ -105,6 +200,31 @@ function doPost(e) {
   }
 }
 
+function getOrCreateAuthSheet(rootFolder) {
+  const files = rootFolder.getFilesByName(AUTH_SHEET_FILE_NAME);
+  let ss;
+  if (files.hasNext()) {
+    ss = SpreadsheetApp.openById(files.next().getId());
+  } else {
+    ss = SpreadsheetApp.create(AUTH_SHEET_FILE_NAME);
+    const createdFile = DriveApp.getFileById(ss.getId());
+    rootFolder.addFile(createdFile);
+    DriveApp.getRootFolder().removeFile(createdFile);
+  }
+  let sheet = ss.getSheetByName(AUTH_TAB_NAME);
+  if (!sheet) {
+    sheet = ss.getSheets()[0];
+    sheet.setName(AUTH_TAB_NAME);
+  }
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(["MobileNumber", "Name", "Role", "Password", "Active", "UpdatedAt"]);
+    sheet.getRange("A1:F1").setFontWeight("bold");
+    sheet.setFrozenRows(1);
+    sheet.getRange("A:A").setNumberFormat("@");
+  }
+  return sheet;
+}
+
 function resolveRootFolder(overrideId) {
   const folderId = (overrideId && overrideId.trim()) || (DEFAULT_ROOT_FOLDER_ID && DEFAULT_ROOT_FOLDER_ID.trim());
   if (folderId) {
@@ -123,6 +243,16 @@ function getOrCreateSubFolder(parent, name) {
     return it.next();
   }
   return parent.createFolder(name);
+}
+
+function normalizeMobile(raw) {
+  const digits = raw.replace(/\D/g, "");
+  return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
+function isTruthyActive(value) {
+  const s = String(value === undefined || value === null ? "" : value).trim().toUpperCase();
+  return s === "YES" || s === "TRUE" || s === "ACTIVE" || s === "1";
 }
 
 function sanitizeName(raw) {

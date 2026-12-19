@@ -8,7 +8,10 @@ import com.example.domain.model.UserRole
 
 @Entity(
     tableName = "Users",
-    indices = [Index(value = ["username"], unique = true)]
+    indices = [
+        Index(value = ["username"], unique = true),
+        Index(value = ["mobileNumber"])
+    ]
 )
 data class UserEntity(
     @PrimaryKey val userUuid: String,
@@ -19,7 +22,9 @@ data class UserEntity(
     val pinHash: String,
     val isActive: Boolean = true,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val mobileNumber: String = "",
+    val authSource: String = "LOCAL"
 )
 
 @Entity(

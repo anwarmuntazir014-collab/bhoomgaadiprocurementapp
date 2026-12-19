@@ -55,6 +55,30 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean("auto_queue_drive", false)
         set(value) = prefs.edit().putBoolean("auto_queue_drive", value).apply()
 
+    var periodicDriveSyncEnabled: Boolean
+        get() = prefs.getBoolean("periodic_drive_sync_enabled", true)
+        set(value) = prefs.edit().putBoolean("periodic_drive_sync_enabled", value).apply()
+
+    var lastAutoSyncTimestamp: Long
+        get() = prefs.getLong("last_auto_sync_ts", 0L)
+        set(value) = prefs.edit().putLong("last_auto_sync_ts", value).apply()
+
+    var lastAutoSyncSummary: String
+        get() = prefs.getString("last_auto_sync_summary", "") ?: ""
+        set(value) = prefs.edit().putString("last_auto_sync_summary", value).apply()
+
+    var lastBackupDataFingerprint: String
+        get() = prefs.getString("last_backup_fingerprint", "") ?: ""
+        set(value) = prefs.edit().putString("last_backup_fingerprint", value).apply()
+
+    var failedLoginAttempts: Int
+        get() = prefs.getInt("failed_login_attempts", 0)
+        set(value) = prefs.edit().putInt("failed_login_attempts", value.coerceAtLeast(0)).apply()
+
+    var loginLockoutUntilMillis: Long
+        get() = prefs.getLong("login_lockout_until", 0L)
+        set(value) = prefs.edit().putLong("login_lockout_until", value).apply()
+
     fun getLastBillSequence(year: Int = procurementYear): Int =
         prefs.getInt("last_seq_$year", 0)
 

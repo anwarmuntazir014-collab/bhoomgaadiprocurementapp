@@ -22,12 +22,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import com.example.domain.model.UserRole
 import com.example.ui.components.*
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.*
@@ -38,20 +37,12 @@ fun LoginScreen(
 ) {
     val state by authViewModel.uiState.collectAsStateWithLifecycle()
     val language by authViewModel.language.collectAsStateWithLifecycle()
-    val activeUsers by authViewModel.activeUsers.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
 
-    var username by remember { mutableStateOf("") }
-    var displayName by remember { mutableStateOf("") }
-    var pin by remember { mutableStateOf("") }
-    var confirmPin by remember { mutableStateOf("") }
-
-    // Pre-fill first available username on Login screen for quick selection
-    LaunchedEffect(activeUsers, state.needsInitialAdminSetup) {
-        if (!state.needsInitialAdminSetup && username.isBlank() && activeUsers.isNotEmpty()) {
-            username = activeUsers.first().username
-        }
-    }
+    var mobileInput by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var showCenterSetupDialog by remember { mutableStateOf(false) }
 
     BhoomgaadiScaffold(
         title = strings.appTitle,
@@ -86,7 +77,7 @@ fun LoginScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
 
                 // Bhoomgaadi Brand Emblem
                 Box(
@@ -104,19 +95,52 @@ fun LoginScreen(
                     )
                 }
 
-                Text(
-                    text = strings.brandName,
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = BhoomgaadiDarkGreen,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = strings.brandSubtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = strings.brandName,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = BhoomgaadiDarkGreen,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = strings.brandSubtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                        StatusPill(
+                            text = if (state.isCenterLinked) strings.centerLinkedBadge else strings.centerNotLinkedBadge,
+                            bgColor = if (state.isCenterLinked) BhoomgaadiLightGreen else ProcurementLightOrange,
+                            fgColor = if (state.isCenterLinked) BhoomgaadiDarkGreen else ProcurementOrange
+                        )
+                    }
+                }
 
-                if (state.errorMessage != null) {
+                if (state.lockoutSecondsRemaining > 0) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = DangerLightRed),
+                        border = BorderStroke(1.dp, DangerRed),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Filled.LockClock, contentDescription = null, tint = DangerRed)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "${strings.lockoutPrefix} ${state.lockoutSecondsRemaining}s",
+                                color = DangerRed,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                } else if (state.errorMessage != null) {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = DangerLightRed),
                         border = BorderStroke(1.dp, DangerRed),
@@ -129,169 +153,103 @@ fun LoginScreen(
                         ) {
                             Icon(Icons.Filled.ErrorOutline, contentDescription = null, tint = DangerRed)
                             Spacer(Modifier.width(8.dp))
-                            Text(state.errorMessage.orEmpty(), color = DangerRed, fontWeight = FontWeight.Medium)
+                            Text(
+                                state.errorMessage.orEmpty(),
+                                color = DangerRed,
+                                fontWeight = FontWeight.Medium
+                            )
                         }
                     }
                 }
 
-                if (state.needsInitialAdminSetup) {
-                    SectionCard(title = strings.adminSetupTitle) {
-                        Text(
-                            text = "Set up the primary Admin account to unlock offline procurement. Afterward, Admin can create Procurement Officer accounts & PINs in Settings.",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        OutlinedTextField(
-                            value = username,
-                            onValueChange = {
-                                username = it.trim()
-                                authViewModel.clearError()
-                            },
-                            label = { Text("${strings.username} (e.g. admin)") },
-                            leadingIcon = { Icon(Icons.Filled.AdminPanelSettings, contentDescription = null) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("setup_admin_username")
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = displayName,
-                            onValueChange = { displayName = it },
-                            label = { Text("${strings.displayName} (e.g. Ravi Kumar)") },
-                            leadingIcon = { Icon(Icons.Filled.Badge, contentDescription = null) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("setup_admin_display_name")
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = pin,
-                            onValueChange = {
-                                pin = it.filter { c -> c.isDigit() }.take(4)
-                                authViewModel.clearError()
-                            },
-                            label = { Text(strings.pin4Digit) },
-                            leadingIcon = { Icon(Icons.Filled.Pin, contentDescription = null) },
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                            singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("setup_admin_pin")
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = confirmPin,
-                            onValueChange = {
-                                confirmPin = it.filter { c -> c.isDigit() }.take(4)
-                                authViewModel.clearError()
-                            },
-                            label = { Text(strings.confirmPin) },
-                            leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                            singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("setup_admin_confirm_pin")
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        FieldActionButton(
-                            text = if (state.isBusy) "Creating..." else strings.createAdminAccount,
-                            icon = Icons.Filled.CheckCircle,
-                            color = BhoomgaadiDarkGreen,
-                            enabled = !state.isBusy,
-                            testTag = "setup_admin_submit",
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = {
-                                authViewModel.createInitialAdmin(
-                                    username = username.ifBlank { "admin" },
-                                    displayName = displayName,
-                                    pin = pin,
-                                    confirmPin = confirmPin
+                SectionCard(title = strings.loginTitle) {
+                    Text(
+                        text = strings.authorizedLoginHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    Spacer(Modifier.height(12.dp))
+
+                    OutlinedTextField(
+                        value = mobileInput,
+                        onValueChange = {
+                            mobileInput = it.trim().take(32)
+                            authViewModel.clearError()
+                        },
+                        label = { Text(strings.mobileOrUsername) },
+                        leadingIcon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("login_mobile_input")
+                    )
+                    Spacer(Modifier.height(10.dp))
+
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = {
+                            password = it.take(64)
+                            authViewModel.clearError()
+                        },
+                        label = { Text(strings.passwordMin6) },
+                        leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { passwordVisible = !passwordVisible },
+                                modifier = Modifier.testTag("login_toggle_password")
+                            ) {
+                                Icon(
+                                    imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (passwordVisible) "Hide password" else "Show password"
                                 )
                             }
-                        )
-                    }
-                } else {
-                    SectionCard(title = strings.loginTitle) {
-                        if (activeUsers.isNotEmpty()) {
-                            Text(
-                                text = "Select User Account",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextSecondary
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            SimpleDropdown(
-                                label = "Account (Admin / Officer)",
-                                selectedText = activeUsers.find { it.username.equals(username, ignoreCase = true) }
-                                    ?.let { "${it.displayName} (${it.username}) — ${it.role.label}" }
-                                    ?: username.ifBlank { "Select User" },
-                                items = activeUsers,
-                                itemLabel = { "${it.displayName} (${it.username}) — ${it.role.label}" },
-                                onSelected = { user ->
-                                    username = user.username
-                                    pin = ""
-                                    authViewModel.clearError()
-                                },
-                                testTag = "login_user_dropdown"
-                            )
-                            Spacer(Modifier.height(10.dp))
-                        }
+                        },
+                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("login_password_input")
+                    )
+                    Spacer(Modifier.height(14.dp))
 
-                        OutlinedTextField(
-                            value = username,
-                            onValueChange = {
-                                username = it.trim()
-                                authViewModel.clearError()
-                            },
-                            label = { Text(strings.username) },
-                            leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("login_username_input")
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = pin,
-                            onValueChange = {
-                                pin = it.filter { c -> c.isDigit() }.take(4)
-                                authViewModel.clearError()
-                            },
-                            label = { Text(strings.pin4Digit) },
-                            leadingIcon = { Icon(Icons.Filled.Pin, contentDescription = null) },
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                            singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("login_pin_input")
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        FieldActionButton(
-                            text = if (state.isBusy) "Signing in..." else strings.signIn,
-                            icon = Icons.Filled.Login,
-                            color = BhoomgaadiDarkGreen,
-                            enabled = !state.isBusy && username.isNotBlank() && pin.length == 4,
-                            testTag = "login_submit_button",
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = { authViewModel.login(username, pin) }
-                        )
-                    }
+                    FieldActionButton(
+                        text = if (state.isBusy) strings.signingIn else strings.signIn,
+                        icon = Icons.Filled.Login,
+                        color = BhoomgaadiDarkGreen,
+                        enabled = !state.isBusy && state.lockoutSecondsRemaining == 0 &&
+                            mobileInput.isNotBlank() && password.length >= 4,
+                        testTag = "login_submit_button",
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { authViewModel.login(mobileInput, password) }
+                    )
                 }
 
-                Spacer(Modifier.height(8.dp))
+                // One-time Admin center link setup button (for Google Sheet allowlist + Drive Sync)
+                OutlinedButton(
+                    onClick = { showCenterSetupDialog = true },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("login_center_setup_btn")
+                ) {
+                    Icon(
+                        imageVector = if (state.isCenterLinked) Icons.Filled.CloudDone else Icons.Filled.Settings,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = if (state.isCenterLinked) BhoomgaadiDarkGreen else SecondaryBlue
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.centerSetupButton)
+                }
+
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "100% Offline SQLite • Version 2.0",
+                    text = "${strings.brandName} • ${strings.versionLabel}",
                     style = MaterialTheme.typography.labelMedium,
                     color = TextSecondary,
                     textAlign = TextAlign.Center
@@ -299,4 +257,136 @@ fun LoginScreen(
             }
         }
     }
+
+    if (showCenterSetupDialog) {
+        CenterConnectionDialog(
+            authViewModel = authViewModel,
+            onDismiss = { showCenterSetupDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun CenterConnectionDialog(
+    authViewModel: AuthViewModel,
+    onDismiss: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val prefs = authViewModel.prefs
+    var webhookUrl by remember { mutableStateOf(prefs.driveWebhookUrl) }
+    var secret by remember { mutableStateOf(prefs.driveSyncSecret) }
+    var folderId by remember { mutableStateOf(prefs.driveRootFolderId) }
+    var secretVisible by remember { mutableStateOf(false) }
+    var testing by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.centerSetupTitle, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                OutlinedTextField(
+                    value = webhookUrl,
+                    onValueChange = {
+                        webhookUrl = it.trim()
+                        status = null
+                    },
+                    label = { Text(strings.webhookUrlLabel) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("setup_webhook_url_input")
+                )
+                OutlinedTextField(
+                    value = secret,
+                    onValueChange = {
+                        secret = it.trim()
+                        status = null
+                    },
+                    label = { Text(strings.syncSecretLabel) },
+                    trailingIcon = {
+                        IconButton(onClick = { secretVisible = !secretVisible }) {
+                            Icon(
+                                if (secretVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = null
+                            )
+                        }
+                    },
+                    visualTransformation = if (secretVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("setup_secret_input")
+                )
+                OutlinedTextField(
+                    value = folderId,
+                    onValueChange = { folderId = it.trim() },
+                    label = { Text(strings.driveFolderIdOptional) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedButton(
+                    onClick = {
+                        testing = true
+                        status = null
+                        authViewModel.testCenterConnection(webhookUrl, secret, folderId) { res ->
+                            testing = false
+                            res.fold(
+                                onSuccess = { msg -> status = true to msg },
+                                onFailure = { err -> status = false to (err.message ?: "Connection failed.") }
+                            )
+                        }
+                    },
+                    enabled = !testing && webhookUrl.isNotBlank() && secret.isNotBlank(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                ) {
+                    Icon(Icons.Filled.CloudDone, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (testing) strings.testingConnection else strings.testConnection)
+                }
+                status?.let { (ok, msg) ->
+                    Surface(
+                        color = if (ok) BhoomgaadiLightGreen else DangerLightRed,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = msg,
+                            color = if (ok) BhoomgaadiDarkGreen else DangerRed,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    authViewModel.saveCenterConnection(webhookUrl, secret, folderId) { res ->
+                        res.fold(
+                            onSuccess = { onDismiss() },
+                            onFailure = { err -> status = false to (err.message ?: "Invalid URL") }
+                        )
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = BhoomgaadiDarkGreen)
+            ) {
+                Text(strings.saveCenterLink)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.cancel)
+            }
+        }
+    )
 }

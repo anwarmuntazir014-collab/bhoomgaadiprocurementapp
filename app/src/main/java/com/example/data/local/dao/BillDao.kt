@@ -117,4 +117,10 @@ interface BillDao {
 
     @Query("SELECT * FROM BillHeaders WHERE driveUploadStatus != 'UPLOADED' AND pdfFilePath != '' ORDER BY createdAt ASC")
     suspend fun getPendingUploadBills(): List<BillHeaderEntity>
+
+    @Query("SELECT COUNT(*) FROM BillHeaders")
+    suspend fun getBillCountOnce(): Int
+
+    @Query("SELECT COALESCE(MAX(updatedAt), 0) FROM BillHeaders")
+    suspend fun getMaxBillUpdatedAt(): Long
 }

@@ -6,6 +6,7 @@ import com.example.data.local.BhoomgaadiDatabase
 import com.example.data.repository.ProcurementRepository
 import com.example.export.CsvExportManager
 import com.example.export.DatabaseBackupManager
+import com.example.sync.PeriodicDriveSyncWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -39,5 +40,6 @@ class BhoomgaadiApp : Application() {
             db.openHelper.writableDatabase
             BhoomgaadiDatabase.seedReferenceMasters(db.masterDao(), db.geoDao())
         }
+        PeriodicDriveSyncWorker.schedule(this)
     }
 }

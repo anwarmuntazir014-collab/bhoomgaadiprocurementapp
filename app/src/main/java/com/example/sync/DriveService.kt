@@ -1,6 +1,7 @@
 package com.example.sync
 
 import android.util.Base64
+import com.example.domain.model.UserRole
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -11,10 +12,17 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.TimeUnit
 
+data class RemoteAuthUser(
+    val mobileNumber: String,
+    val name: String,
+    val role: UserRole,
+    val isActive: Boolean
+)
+
 /**
- * Permanent, zero-expiry Google Drive uploader backed by a user-owned Google Apps Script Web App.
- * Enforces HTTPS-only connections to Google Apps Script hosts and authenticates every request with
- * the Admin's configured shared secret key.
+ * Permanent, zero-expiry Google Drive & Authorized-Users client backed by the user's own
+ * Google Apps Script Web App. Enforces HTTPS-only connections to Google Apps Script hosts and
+ * authenticates every request with the Admin's configured shared secret key.
  */
 class DriveService {
     private val client = OkHttpClient.Builder()
@@ -61,7 +69,103 @@ class DriveService {
             throw IllegalStateException(json.optString("error", "Drive script rejected the request."))
         }
         val folderName = json.optString("folderName", "Google Drive")
-        "Connected to \"$folderName\"!"
+        val usersReady = json.optBoolean("authSheetReady", false)
+        if (usersReady) {
+            "Connected to \"$folderName\" (Drive + Authorized Users Sheet)!"
+        } else {
+            "Connected to \"$folderName\"!"
+        }
+    }
+
+    fun authenticateWithSheet(
+        webhookUrl: String,
+        secret: String,
+        mobileNumber: String,
+        password: String
+    ): Result<RemoteAuthUser> = runCatching {
+        val validUrl = validateWebhookUrl(webhookUrl)
+        if (secret.isBlank()) {
+            throw IllegalStateException("Center Sync Secret Key is not configured.")
+        }
+        val cleanMobile = mobileNumber.filter { it.isDigit() }
+        val payload = JSONObject().apply {
+            put("action", "auth_login")
+            put("secret", secret.trim())
+            put("mobileNumber", cleanMobile)
+            put("password", password)
+        }.toString()
+
+        val json = postJson(validUrl, payload)
+        if (!json.optBoolean("ok", false)) {
+            throw IllegalArgumentException(json.optString("error", "Invalid mobile number or password."))
+        }
+        val userObj = json.optJSONObject("user")
+            ?: throw IllegalStateException("Unexpected response from Authorized Users Sheet.")
+        parseRemoteUser(userObj)
+    }
+
+    fun checkUsersStatus(
+        webhookUrl: String,
+        secret: String,
+        mobileNumbers: List<String>
+    ): Result<Map<String, RemoteAuthUser>> = runCatching {
+        val validUrl = validateWebhookUrl(webhookUrl)
+        if (secret.isBlank()) {
+            throw IllegalStateException("Center Sync Secret Key is not configured.")
+        }
+        val cleanList = mobileNumbers.map { it.filter { c -> c.isDigit() } }.filter { it.length == 10 }.distinct()
+        if (cleanList.isEmpty()) return@runCatching emptyMap()
+
+        val arr = JSONArray().apply { cleanList.forEach { put(it) } }
+        val payload = JSONObject().apply {
+            put("action", "auth_check")
+            put("secret", secret.trim())
+            put("mobileNumbers", arr)
+        }.toString()
+
+        val json = postJson(validUrl, payload)
+        if (!json.optBoolean("ok", false)) {
+            throw IllegalStateException(json.optString("error", "Could not check user status."))
+        }
+        val usersArr = json.optJSONArray("users") ?: JSONArray()
+        val resultMap = mutableMapOf<String, RemoteAuthUser>()
+        for (i in 0 until usersArr.length()) {
+            val obj = usersArr.optJSONObject(i) ?: continue
+            val parsed = parseRemoteUser(obj)
+            resultMap[parsed.mobileNumber] = parsed
+        }
+        resultMap
+    }
+
+    fun upsertUserInSheet(
+        webhookUrl: String,
+        secret: String,
+        mobileNumber: String,
+        name: String,
+        role: UserRole,
+        password: String?,
+        isActive: Boolean
+    ): Result<Unit> = runCatching {
+        val validUrl = validateWebhookUrl(webhookUrl)
+        if (secret.isBlank()) {
+            throw IllegalStateException("Center Sync Secret Key is not configured.")
+        }
+        val payload = JSONObject().apply {
+            put("action", "auth_upsert")
+            put("secret", secret.trim())
+            put("mobileNumber", mobileNumber.filter { it.isDigit() })
+            put("name", name.trim())
+            put("role", role.name)
+            put("active", isActive)
+            if (!password.isNullOrBlank()) {
+                put("password", password)
+            }
+        }.toString()
+
+        val json = postJson(validUrl, payload)
+        if (!json.optBoolean("ok", false)) {
+            throw IllegalStateException(json.optString("error", "Could not sync user to Google Sheet."))
+        }
     }
 
     fun uploadFile(
@@ -70,7 +174,8 @@ class DriveService {
         rootFolderId: String,
         file: File,
         mimeType: String,
-        subFolders: List<String> = emptyList()
+        subFolders: List<String> = emptyList(),
+        remoteFileNameOverride: String? = null
     ): Result<String> = runCatching {
         val validUrl = validateWebhookUrl(webhookUrl)
         if (secret.isBlank()) {
@@ -87,12 +192,13 @@ class DriveService {
         val folderArray = JSONArray().apply {
             subFolders.map { sanitizeSegment(it) }.filter { it.isNotBlank() }.forEach { put(it) }
         }
+        val targetFileName = sanitizeFileName(remoteFileNameOverride?.takeIf { it.isNotBlank() } ?: file.name)
 
         val payload = JSONObject().apply {
             put("action", "upload")
             put("secret", secret.trim())
             put("rootFolderId", rootFolderId.trim())
-            put("fileName", sanitizeFileName(file.name))
+            put("fileName", targetFileName)
             put("mimeType", mimeType)
             put("subFolders", folderArray)
             put("base64Data", base64Data)
@@ -103,6 +209,15 @@ class DriveService {
             throw IllegalStateException(json.optString("error", "Drive upload failed."))
         }
         json.optString("fileId", "uploaded")
+    }
+
+    private fun parseRemoteUser(obj: JSONObject): RemoteAuthUser {
+        val mobile = obj.optString("mobileNumber", "").filter { it.isDigit() }
+        val name = obj.optString("name", "").trim()
+        val roleStr = obj.optString("role", "OFFICER").trim().uppercase()
+        val role = if (roleStr.contains("ADMIN")) UserRole.ADMIN else UserRole.OFFICER
+        val isActive = obj.optBoolean("active", false)
+        return RemoteAuthUser(mobileNumber = mobile, name = name, role = role, isActive = isActive)
     }
 
     private fun postJson(url: String, jsonBody: String): JSONObject {

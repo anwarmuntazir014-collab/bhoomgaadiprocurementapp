@@ -34,6 +34,54 @@ object PdfPrintShareHelper {
         context.startActivity(chooser)
     }
 
+    /**
+     * Opens WhatsApp (or WhatsApp Business if standard WhatsApp is missing) directly with the
+     * bill PDF attached and an optional summary caption. Returns true if WhatsApp was opened,
+     * false if it fell back to the standard Android share sheet.
+     */
+    fun sharePdfToWhatsApp(
+        context: Context,
+        file: File,
+        caption: String,
+        fallbackChooserTitle: String = "Share Bill PDF"
+    ): Boolean {
+        val uri = getFileUri(context, file)
+        val pm = context.packageManager
+        val candidates = listOf("com.whatsapp", "com.whatsapp.w4b")
+        for (pkg in candidates) {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                setPackage(pkg)
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, file.name)
+                if (caption.isNotBlank()) {
+                    putExtra(Intent.EXTRA_TEXT, caption)
+                }
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (intent.resolveActivity(pm) != null) {
+                val started = runCatching { context.startActivity(intent) }.isSuccess
+                if (started) return true
+            }
+        }
+        // Fallback to standard share sheet when neither WhatsApp app is installed
+        val fallback = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, file.name)
+            if (caption.isNotBlank()) {
+                putExtra(Intent.EXTRA_TEXT, caption)
+            }
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(
+            Intent.createChooser(fallback, fallbackChooserTitle).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+        return false
+    }
+
     fun openPdfExternally(context: Context, file: File) {
         val uri = getFileUri(context, file)
         val intent = Intent(Intent.ACTION_VIEW).apply {

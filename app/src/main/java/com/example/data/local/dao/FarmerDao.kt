@@ -18,7 +18,9 @@ interface FarmerDao {
         SELECT * FROM Farmers
         WHERE farmerName LIKE '%' || :query || '%'
            OR aadhaarNumber LIKE '%' || :query || '%'
+           OR mobileNumber LIKE '%' || :query || '%'
            OR village LIKE '%' || :query || '%'
+           OR block LIKE '%' || :query || '%'
            OR bmgdMemberCode LIKE '%' || :query || '%'
            OR shgName LIKE '%' || :query || '%'
         ORDER BY farmerName ASC
@@ -37,6 +39,12 @@ interface FarmerDao {
 
     @Query("SELECT COUNT(*) FROM Farmers")
     fun observeFarmerCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM Farmers")
+    suspend fun getFarmerCountOnce(): Int
+
+    @Query("SELECT COALESCE(MAX(updatedAt), 0) FROM Farmers")
+    suspend fun getMaxFarmerUpdatedAt(): Long
 
     @Query("SELECT * FROM Farmers ORDER BY farmerName ASC")
     suspend fun getAllFarmersOnce(): List<FarmerEntity>

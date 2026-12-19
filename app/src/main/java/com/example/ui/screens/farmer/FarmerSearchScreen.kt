@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.data.local.entities.FarmerEntity
+import com.example.domain.model.AppLanguage
 import com.example.domain.model.BankAccountType
 import com.example.domain.model.MembershipStatus
 import com.example.ui.components.*
@@ -50,6 +51,7 @@ fun FarmerSearchScreen(
     val directoryQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val farmers by viewModel.farmers.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
+    val isHindi = strings.language == AppLanguage.HINDI
 
     var searchMode by remember { mutableStateOf(FarmerSearchMode.AADHAAR) }
     var aadhaarInput by remember { mutableStateOf("") }
@@ -69,7 +71,7 @@ fun FarmerSearchScreen(
     val screenTitle = when (lookupState) {
         is AadhaarLookupState.Idle -> strings.searchFarmer
         is AadhaarLookupState.NotFound -> strings.farmerNotFound
-        is AadhaarLookupState.Found -> "Farmer Details"
+        is AadhaarLookupState.Found -> strings.farmerDetails
     }
 
     fun handleBack() {
@@ -102,7 +104,7 @@ fun FarmerSearchScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "Search Farmer By",
+                            text = strings.searchByLabel,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = BhoomgaadiDarkGreen
@@ -125,7 +127,7 @@ fun FarmerSearchScreen(
                                     },
                                     label = {
                                         Text(
-                                            text = mode.label,
+                                            text = mode.labelFor(strings.language),
                                             fontSize = 12.sp,
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                             maxLines = 1
@@ -153,11 +155,11 @@ fun FarmerSearchScreen(
                                     trailingIcon = {
                                         if (aadhaarInput.isNotEmpty()) {
                                             IconButton(onClick = { aadhaarInput = "" }) {
-                                                Icon(Icons.Filled.Clear, contentDescription = "Clear")
+                                                Icon(Icons.Filled.Clear, contentDescription = strings.clear)
                                             }
                                         }
                                     },
-                                    supportingText = { Text("${aadhaarInput.length}/12 digits") },
+                                    supportingText = { Text(if (isHindi) "${aadhaarInput.length}/12 अंक" else "${aadhaarInput.length}/12 digits") },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     singleLine = true,
                                     shape = RoundedCornerShape(10.dp),
@@ -186,7 +188,11 @@ fun FarmerSearchScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = "Enter 12-digit Aadhaar number to find an existing farmer and proceed directly to Create New Bill.",
+                                        text = if (isHindi) {
+                                            "मौजूदा किसान खोजने और सीधे नया बिल बनाने के लिए 12-अंकों का आधार नंबर दर्ज करें।"
+                                        } else {
+                                            "Enter 12-digit Aadhaar number to find an existing farmer and proceed directly to Create New Bill."
+                                        },
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = TextPrimary,
                                         modifier = Modifier.padding(12.dp)
@@ -199,13 +205,13 @@ fun FarmerSearchScreen(
                                 OutlinedTextField(
                                     value = codeInput,
                                     onValueChange = { codeInput = it.uppercase().take(24) },
-                                    placeholder = { Text("e.g., MGD001 or BMGD-102") },
-                                    label = { Text("Enter Bhoomgaadi Farmer Code") },
+                                    placeholder = { Text(if (isHindi) "जैसे, MGD001 या BMGD-102" else "e.g., MGD001 or BMGD-102") },
+                                    label = { Text(strings.memberCodeLabel) },
                                     leadingIcon = { Icon(Icons.Filled.Badge, contentDescription = null) },
                                     trailingIcon = {
                                         if (codeInput.isNotEmpty()) {
                                             IconButton(onClick = { codeInput = "" }) {
-                                                Icon(Icons.Filled.Clear, contentDescription = "Clear")
+                                                Icon(Icons.Filled.Clear, contentDescription = strings.clear)
                                             }
                                         }
                                     },
@@ -222,7 +228,7 @@ fun FarmerSearchScreen(
                                 )
 
                                 FieldActionButton(
-                                    text = "Search by Code",
+                                    text = if (isHindi) "कोड से खोजें" else "Search by Code",
                                     icon = Icons.Filled.Search,
                                     color = BhoomgaadiDarkGreen,
                                     enabled = codeInput.trim().isNotEmpty(),
@@ -238,14 +244,14 @@ fun FarmerSearchScreen(
                                 }
 
                                 Text(
-                                    text = "Matching Farmers by Code (${codeMatches.size})",
+                                    text = if (isHindi) "कोड से मेल खाने वाले किसान (${codeMatches.size})" else "Matching Farmers by Code (${codeMatches.size})",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = TextSecondary
                                 )
 
                                 FarmerMatchList(
                                     farmers = codeMatches,
-                                    emptyMessage = "No farmer found matching code \"$codeInput\".",
+                                    emptyMessage = if (isHindi) "कोड \"$codeInput\" से कोई किसान नहीं मिला।" else "No farmer found matching code \"$codeInput\".",
                                     onSelect = { viewModel.selectFoundFarmer(it) },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -255,13 +261,13 @@ fun FarmerSearchScreen(
                                 OutlinedTextField(
                                     value = directoryQuery,
                                     onValueChange = viewModel::updateSearchQuery,
-                                    placeholder = { Text("Type farmer name, village, or code...") },
-                                    label = { Text("Search by Farmer Name") },
+                                    placeholder = { Text(strings.directorySearchPlaceholder) },
+                                    label = { Text(if (isHindi) "किसान के नाम से खोजें" else "Search by Farmer Name") },
                                     leadingIcon = { Icon(Icons.Filled.PersonSearch, contentDescription = null) },
                                     trailingIcon = {
                                         if (directoryQuery.isNotEmpty()) {
                                             IconButton(onClick = { viewModel.updateSearchQuery("") }) {
-                                                Icon(Icons.Filled.Clear, contentDescription = "Clear")
+                                                Icon(Icons.Filled.Clear, contentDescription = strings.clear)
                                             }
                                         }
                                     },
@@ -277,7 +283,7 @@ fun FarmerSearchScreen(
                                 )
 
                                 Text(
-                                    text = "Matching Farmers (${farmers.size}) — tap to view details & create bill",
+                                    text = if (isHindi) "मिलते-जुलते किसान (${farmers.size}) — विवरण देखने के लिए टैप करें" else "Matching Farmers (${farmers.size}) — tap to view details & create bill",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = TextSecondary
                                 )
@@ -285,9 +291,9 @@ fun FarmerSearchScreen(
                                 FarmerMatchList(
                                     farmers = farmers,
                                     emptyMessage = if (directoryQuery.isBlank()) {
-                                        "No farmers in database yet. Import Excel Master Data or Add Farmer."
+                                        strings.noFarmersHint
                                     } else {
-                                        "No farmers found matching \"$directoryQuery\"."
+                                        if (isHindi) "\"$directoryQuery\" से कोई किसान नहीं मिला।" else "No farmers found matching \"$directoryQuery\"."
                                     },
                                     onSelect = { viewModel.selectFoundFarmer(it) },
                                     modifier = Modifier.weight(1f)
@@ -334,9 +340,9 @@ fun FarmerSearchScreen(
                         Spacer(Modifier.height(8.dp))
                         Text(
                             text = if (isAadhaar) {
-                                "No farmer record found with Aadhaar number:"
+                                if (isHindi) "इस आधार नंबर से कोई किसान नहीं मिला:" else "No farmer record found with Aadhaar number:"
                             } else {
-                                "No farmer record found with Bhoomgaadi Code:"
+                                if (isHindi) "इस भूमगादी कोड से कोई किसान नहीं मिला:" else "No farmer record found with Bhoomgaadi Code:"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             textAlign = TextAlign.Center
@@ -357,13 +363,13 @@ fun FarmerSearchScreen(
                         }
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            text = "Would you like to register this new farmer in the database?",
+                            text = if (isHindi) "क्या आप इस नए किसान को डेटाबेस में जोड़ना चाहते हैं?" else "Would you like to register this new farmer in the database?",
                             style = MaterialTheme.typography.bodyMedium,
                             textAlign = TextAlign.Center
                         )
                         Spacer(Modifier.height(22.dp))
                         FieldActionButton(
-                            text = "Add New Farmer",
+                            text = strings.addFarmer,
                             icon = Icons.Filled.PersonAdd,
                             color = SecondaryBlue,
                             testTag = "not_found_add_farmer_button",
@@ -375,7 +381,7 @@ fun FarmerSearchScreen(
                         )
                         Spacer(Modifier.height(10.dp))
                         FieldActionButton(
-                            text = "Search Again",
+                            text = if (isHindi) "दोबारा खोजें" else "Search Again",
                             icon = Icons.Filled.Search,
                             color = SlateTileBg,
                             contentColor = TextPrimary,
@@ -429,14 +435,14 @@ fun FarmerSearchScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(strings.farmerFound, fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen)
                                     Text(
-                                        "Aadhaar: ${formatAadhaarSpaced(f.aadhaarNumber)}",
+                                        "${if (isHindi) "आधार" else "Aadhaar"}: ${formatAadhaarSpaced(f.aadhaarNumber)}",
                                         fontFamily = JetBrainsMono,
                                         fontSize = 13.sp,
                                         color = TextSecondary
                                     )
                                     if (f.bmgdMemberCode.isNotBlank()) {
                                         Text(
-                                            "Code: ${f.bmgdMemberCode}",
+                                            "${if (isHindi) "कोड" else "Code"}: ${f.bmgdMemberCode}",
                                             fontFamily = JetBrainsMono,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -449,14 +455,15 @@ fun FarmerSearchScreen(
 
                         KeyValueTable(
                             rows = listOf(
-                                "Farmer Name" to f.farmerName,
-                                "Father / Husband" to f.fatherOrHusbandName,
-                                "Block" to f.block,
-                                "Cluster" to f.cluster,
-                                "Village" to f.village,
-                                "SHG Name" to f.shgName,
-                                "Bhoomgaadi Code" to f.bmgdMemberCode,
-                                "Membership Status" to f.membershipStatus.label
+                                strings.farmerNameLabel to f.farmerName,
+                                strings.fatherHusbandName to f.fatherOrHusbandName,
+                                strings.mobileNumber to f.mobileNumber,
+                                strings.block to f.block,
+                                strings.cluster to f.cluster,
+                                strings.village to f.village,
+                                strings.shgNameLabel to f.shgName,
+                                strings.memberCodeLabel to f.bmgdMemberCode,
+                                strings.membershipStatusLabel to f.membershipStatus.labelFor(strings.language)
                             )
                         )
 
@@ -524,7 +531,7 @@ fun FarmerSearchScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             FieldActionButton(
-                                text = "Search Another",
+                                text = if (isHindi) "दूसरा खोजें" else "Search Another",
                                 color = BhoomgaadiGreen,
                                 modifier = Modifier.weight(1f),
                                 onClick = { viewModel.resetAadhaarLookup() }
@@ -561,6 +568,8 @@ private fun FarmerMatchList(
     onSelect: (FarmerEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalAppStrings.current
+    val isHindi = strings.language == AppLanguage.HINDI
     if (farmers.isEmpty()) {
         Box(
             modifier = modifier.fillMaxWidth(),
@@ -618,14 +627,14 @@ private fun FarmerMatchList(
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
-                                text = "Aadhaar: ${formatAadhaarSpaced(f.aadhaarNumber)}",
+                                text = "${if (isHindi) "आधार" else "Aadhaar"}: ${formatAadhaarSpaced(f.aadhaarNumber)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontFamily = JetBrainsMono,
                                 color = TextSecondary
                             )
                         }
                         StatusPill(
-                            text = f.membershipStatus.label,
+                            text = f.membershipStatus.labelFor(strings.language),
                             bgColor = if (f.membershipStatus == MembershipStatus.MEMBER) BhoomgaadiLightGreen else SurfaceSubtle,
                             fgColor = if (f.membershipStatus == MembershipStatus.MEMBER) BhoomgaadiDarkGreen else TextSecondary
                         )
@@ -638,50 +647,53 @@ private fun FarmerMatchList(
 
 @Composable
 fun FarmerBankDetailsDialog(farmer: FarmerEntity, onDismiss: () -> Unit) {
+    val strings = LocalAppStrings.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Bank Details", fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen) },
+        title = { Text(strings.bankDetails, fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen) },
         text = {
             if (farmer.bankAccountType == BankAccountType.NONE) {
-                Text("No bank account linked for this farmer yet.")
+                Text(strings.noBankAdded)
             } else {
                 KeyValueTable(
                     rows = listOf(
-                        "Account Type" to farmer.bankAccountType.label,
-                        "Account Holder" to farmer.accountHolderName,
-                        "Bank Name" to farmer.bankName,
-                        "Account No." to farmer.fullAccountNumber,
-                        "IFSC Code" to farmer.ifsc,
-                        "Branch" to farmer.branch
+                        strings.bankAccountTypeLabel to farmer.bankAccountType.labelFor(strings.language),
+                        strings.accountHolderName to farmer.accountHolderName,
+                        strings.bankNameLabel to farmer.bankName,
+                        strings.accountNumberLabel to farmer.fullAccountNumber,
+                        strings.ifscCodeLabel to farmer.ifsc,
+                        strings.branchLabel to farmer.branch
                     )
                 )
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+        confirmButton = { TextButton(onClick = onDismiss) { Text(strings.close) } }
     )
 }
 
 @Composable
 fun FarmerDocumentsDialog(farmer: FarmerEntity, onDismiss: () -> Unit) {
+    val strings = LocalAppStrings.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Uploaded Documents", fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen) },
+        title = { Text(strings.uploadDocuments, fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                DocPreviewBlock("Farmer's Photo", farmer.farmerPhotoPath)
-                DocPreviewBlock("Aadhaar / ID Proof", farmer.idDocPhotoPath)
-                DocPreviewBlock("Bank Passbook", farmer.bankPassbookPhotoPath)
+                DocPreviewBlock(strings.farmerPhoto, farmer.farmerPhotoPath)
+                DocPreviewBlock(strings.idDocumentPhoto, farmer.idDocPhotoPath)
+                DocPreviewBlock(strings.bankPassbookPhoto, farmer.bankPassbookPhotoPath)
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+        confirmButton = { TextButton(onClick = onDismiss) { Text(strings.close) } }
     )
 }
 
 @Composable
 private fun DocPreviewBlock(title: String, path: String) {
+    val strings = LocalAppStrings.current
     Column {
         Text(title, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(4.dp))
@@ -702,7 +714,7 @@ private fun DocPreviewBlock(title: String, path: String) {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    "No photo captured yet",
+                    strings.noDocsUploaded,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(12.dp)
                 )

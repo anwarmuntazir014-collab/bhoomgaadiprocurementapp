@@ -36,6 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.BuildConfig
 import com.example.data.local.entities.UserEntity
+import com.example.domain.model.AppLanguage
 import com.example.domain.model.BankAccountType
 import com.example.domain.model.MembershipStatus
 import com.example.domain.model.RelativeRelationship
@@ -60,6 +61,7 @@ fun FarmerFormScreen(
     val villages by viewModel.villagesForSelectedCluster.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val strings = LocalAppStrings.current
+    val isHindi = strings.language == AppLanguage.HINDI
     val snackbarHostState = remember { SnackbarHostState() }
 
     var pendingTarget by remember { mutableStateOf<DocTarget?>(null) }
@@ -112,15 +114,19 @@ fun FarmerFormScreen(
     }
 
     val stepTitle = when (state.step) {
-        0 -> if (state.isEditMode) "Update Farmer — Basic Details" else "Add New Farmer"
+        0 -> if (state.isEditMode) "${strings.updateDetails} — ${strings.basicDetails}" else strings.addFarmer
         1 -> strings.bankDetails
         2 -> strings.uploadDocuments
-        else -> "Confirm Farmer Details"
+        else -> strings.farmerSummaryTitle
     }
 
     BhoomgaadiScaffold(
         title = stepTitle,
-        subtitle = if (state.step < 3) "Step ${state.step + 1} of 3" else "Saved to Offline Master",
+        subtitle = if (state.step < 3) {
+            if (isHindi) "चरण ${state.step + 1} / 3" else "Step ${state.step + 1} of 3"
+        } else {
+            if (isHindi) "ऑफ़लाइन मास्टर में सेव हुआ" else "Saved to Offline Master"
+        },
         onBack = {
             when {
                 state.step == 3 -> {
@@ -162,7 +168,7 @@ fun FarmerFormScreen(
                             )
                         } else {
                             FieldActionButton(
-                                text = if (state.isSaving) "Saving..." else if (state.isEditMode) "Save Changes" else "Save Farmer",
+                                text = if (state.isSaving) strings.saving else if (state.isEditMode) strings.updateFarmer else strings.saveFarmer,
                                 icon = Icons.Filled.CheckCircle,
                                 color = BhoomgaadiGreen,
                                 enabled = !state.isSaving,
@@ -213,8 +219,8 @@ fun FarmerFormScreen(
                                 onValueChange = { v ->
                                     viewModel.updateForm { it.copy(aadhaarNumber = v.filter { c -> c.isDigit() }.take(12)) }
                                 },
-                                label = { Text("Aadhaar Number (12 Digits) *") },
-                                supportingText = { Text("${state.aadhaarNumber.length}/12 digits") },
+                                label = { Text("${strings.aadhaar12Digit} *") },
+                                supportingText = { Text(if (isHindi) "${state.aadhaarNumber.length}/12 अंक" else "${state.aadhaarNumber.length}/12 digits") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
@@ -226,7 +232,7 @@ fun FarmerFormScreen(
                             OutlinedTextField(
                                 value = state.farmerName,
                                 onValueChange = { v -> viewModel.updateForm { it.copy(farmerName = v) } },
-                                label = { Text("Farmer Name *") },
+                                label = { Text("${strings.farmerNameLabel} *") },
                                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
@@ -238,7 +244,7 @@ fun FarmerFormScreen(
                             OutlinedTextField(
                                 value = state.fatherOrHusbandName,
                                 onValueChange = { v -> viewModel.updateForm { it.copy(fatherOrHusbandName = v) } },
-                                label = { Text("Father / Husband Name *") },
+                                label = { Text("${strings.fatherHusbandName} *") },
                                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
@@ -248,7 +254,7 @@ fun FarmerFormScreen(
 
                             // STRICT CASCADING SEQUENCE: 1. Block -> 2. Cluster -> 3. Village
                             Text(
-                                text = "Location Hierarchy (${strings.block} → ${strings.cluster} → ${strings.village})",
+                                text = "${if (isHindi) "स्थान क्रम" else "Location Hierarchy"} (${strings.block} → ${strings.cluster} → ${strings.village})",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = BhoomgaadiDarkGreen
                             )
@@ -256,7 +262,7 @@ fun FarmerFormScreen(
 
                             SimpleDropdown(
                                 label = "1. ${strings.block} *",
-                                selectedText = state.block.ifBlank { "Select Block" },
+                                selectedText = state.block.ifBlank { if (isHindi) "ब्लॉक चुनें" else "Select Block" },
                                 items = blocks,
                                 itemLabel = { it.blockName },
                                 onSelected = viewModel::onSelectBlock,
@@ -267,7 +273,11 @@ fun FarmerFormScreen(
                             SimpleDropdown(
                                 label = "2. ${strings.cluster} *",
                                 selectedText = state.cluster.ifBlank {
-                                    if (state.selectedBlockId.isBlank()) "Select Block first" else "Select Cluster"
+                                    if (state.selectedBlockId.isBlank()) {
+                                        if (isHindi) "पहले ब्लॉक चुनें" else "Select Block first"
+                                    } else {
+                                        if (isHindi) "क्लस्टर चुनें" else "Select Cluster"
+                                    }
                                 },
                                 items = clusters,
                                 itemLabel = { it.clusterName },
@@ -280,7 +290,11 @@ fun FarmerFormScreen(
                             SimpleDropdown(
                                 label = "3. ${strings.village} *",
                                 selectedText = state.village.ifBlank {
-                                    if (state.selectedClusterId.isBlank()) "Select Cluster first" else "Select Village"
+                                    if (state.selectedClusterId.isBlank()) {
+                                        if (isHindi) "पहले क्लस्टर चुनें" else "Select Cluster first"
+                                    } else {
+                                        if (isHindi) "गाँव चुनें" else "Select Village"
+                                    }
                                 },
                                 items = villages,
                                 itemLabel = { it.villageName },
@@ -295,7 +309,7 @@ fun FarmerFormScreen(
                                 ) {
                                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Add New Village in ${state.cluster}")
+                                    Text("${strings.addCustomVillage} (${state.cluster})")
                                 }
                             }
 
@@ -303,7 +317,7 @@ fun FarmerFormScreen(
                             OutlinedTextField(
                                 value = state.shgName,
                                 onValueChange = { v -> viewModel.updateForm { it.copy(shgName = v) } },
-                                label = { Text("SHG Name") },
+                                label = { Text(strings.shgNameLabel) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth()
@@ -314,14 +328,14 @@ fun FarmerFormScreen(
                                 onValueChange = { v ->
                                     viewModel.updateForm { it.copy(mobileNumber = v.filter { c -> c.isDigit() }.take(10)) }
                                 },
-                                label = { Text("Mobile Number (Optional)") },
+                                label = { Text("${strings.mobileNumber} (${strings.optional})") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Spacer(Modifier.height(12.dp))
-                            Text("Membership Status *", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            Text("${strings.membershipStatusLabel} *", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                 MembershipStatus.entries.forEach { status ->
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -329,7 +343,7 @@ fun FarmerFormScreen(
                                             selected = state.membershipStatus == status,
                                             onClick = { viewModel.updateForm { it.copy(membershipStatus = status) } }
                                         )
-                                        Text(status.label)
+                                        Text(status.labelFor(strings.language))
                                     }
                                 }
                             }
@@ -337,8 +351,8 @@ fun FarmerFormScreen(
                                 OutlinedTextField(
                                     value = state.bmgdMemberCode,
                                     onValueChange = { v -> viewModel.updateForm { it.copy(bmgdMemberCode = v) } },
-                                    label = { Text("Membership No.") },
-                                    placeholder = { Text("Leave blank if not assigned yet") },
+                                    label = { Text(strings.memberCodeLabel) },
+                                    placeholder = { Text(if (isHindi) "यदि अभी नहीं मिला तो खाली छोड़ें" else "Leave blank if not assigned yet") },
                                     singleLine = true,
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.fillMaxWidth()
@@ -348,21 +362,22 @@ fun FarmerFormScreen(
                     }
 
                     1 -> {
-                        SectionCard(title = "Bank Information") {
+                        SectionCard(title = strings.bankDetails) {
                             SimpleDropdown(
-                                label = "Bank Account Type",
-                                selectedText = state.bankAccountType.label,
+                                label = strings.bankAccountTypeLabel,
+                                selectedText = state.bankAccountType.labelFor(strings.language),
                                 items = BankAccountType.entries,
-                                itemLabel = { it.label },
+                                itemLabel = { it.labelFor(strings.language) },
                                 onSelected = { type -> viewModel.updateForm { it.copy(bankAccountType = type) } }
                             )
                             if (state.bankAccountType == BankAccountType.RELATIVE) {
                                 Spacer(Modifier.height(10.dp))
                                 SimpleDropdown(
-                                    label = "Relative Relationship *",
-                                    selectedText = state.relativeRelationship?.label ?: "Select Relationship",
+                                    label = "${strings.relationshipLabel} *",
+                                    selectedText = state.relativeRelationship?.labelFor(strings.language)
+                                        ?: if (isHindi) "संबंध चुनें" else "Select Relationship",
                                     items = RelativeRelationship.entries,
-                                    itemLabel = { it.label },
+                                    itemLabel = { it.labelFor(strings.language) },
                                     onSelected = { rel -> viewModel.updateForm { it.copy(relativeRelationship = rel) } }
                                 )
                             }
@@ -371,8 +386,8 @@ fun FarmerFormScreen(
                                 OutlinedTextField(
                                     value = state.accountHolderName,
                                     onValueChange = { v -> viewModel.updateForm { it.copy(accountHolderName = v) } },
-                                    label = { Text("Account Holder Name *") },
-                                    placeholder = { Text("Defaults to Farmer Name") },
+                                    label = { Text("${strings.accountHolderName} *") },
+                                    placeholder = { Text(if (isHindi) "डिफ़ॉल्ट रूप से किसान का नाम" else "Defaults to Farmer Name") },
                                     singleLine = true,
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.fillMaxWidth()
@@ -381,7 +396,7 @@ fun FarmerFormScreen(
                                 OutlinedTextField(
                                     value = state.bankName,
                                     onValueChange = { v -> viewModel.updateForm { it.copy(bankName = v) } },
-                                    label = { Text("Bank Name *") },
+                                    label = { Text("${strings.bankNameLabel} *") },
                                     placeholder = { Text("State Bank of India / CRGB") },
                                     singleLine = true,
                                     shape = RoundedCornerShape(10.dp),
@@ -393,7 +408,7 @@ fun FarmerFormScreen(
                                     onValueChange = { v ->
                                         viewModel.updateForm { it.copy(fullAccountNumber = v.filter { c -> c.isDigit() }) }
                                     },
-                                    label = { Text("Account Number *") },
+                                    label = { Text("${strings.accountNumberLabel} *") },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     singleLine = true,
                                     shape = RoundedCornerShape(10.dp),
@@ -409,10 +424,15 @@ fun FarmerFormScreen(
                                     onValueChange = { v ->
                                         viewModel.updateForm { it.copy(confirmAccountNumber = v.filter { c -> c.isDigit() }) }
                                     },
-                                    label = { Text("Confirm Account Number *") },
+                                    label = { Text("${strings.confirmAccountNumber} *") },
                                     isError = mismatch,
                                     supportingText = {
-                                        if (mismatch) Text("Account numbers do not match", color = DangerRed)
+                                        if (mismatch) {
+                                            Text(
+                                                if (isHindi) "दोनों खाता नंबर मेल नहीं खा रहे हैं" else "Account numbers do not match",
+                                                color = DangerRed
+                                            )
+                                        }
                                     },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     singleLine = true,
@@ -425,7 +445,7 @@ fun FarmerFormScreen(
                                 OutlinedTextField(
                                     value = state.ifsc,
                                     onValueChange = { v -> viewModel.updateForm { it.copy(ifsc = v.uppercase().take(11)) } },
-                                    label = { Text("IFSC Code (11 chars) *") },
+                                    label = { Text("${strings.ifscCodeLabel} *") },
                                     singleLine = true,
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier
@@ -436,7 +456,7 @@ fun FarmerFormScreen(
                                 OutlinedTextField(
                                     value = state.branch,
                                     onValueChange = { v -> viewModel.updateForm { it.copy(branch = v) } },
-                                    label = { Text("Branch Name") },
+                                    label = { Text(strings.branchLabel) },
                                     singleLine = true,
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.fillMaxWidth()
@@ -448,7 +468,7 @@ fun FarmerFormScreen(
                     2 -> {
                         SectionCard(title = strings.uploadDocuments) {
                             DocumentPhotoRow(
-                                label = "Farmer's Photo (Optional)",
+                                label = "${strings.farmerPhoto} (${strings.optional})",
                                 photoPath = state.farmerPhotoPath,
                                 onCaptureCamera = { requestCameraCapture(DocTarget.FARMER_PHOTO) },
                                 onPickGallery = { launchPhotoPicker(DocTarget.FARMER_PHOTO) },
@@ -458,7 +478,7 @@ fun FarmerFormScreen(
                             HorizontalDivider(color = BorderGray)
                             Spacer(Modifier.height(14.dp))
                             DocumentPhotoRow(
-                                label = "Aadhaar / ID Document",
+                                label = strings.idDocumentPhoto,
                                 photoPath = state.idDocPhotoPath,
                                 onCaptureCamera = { requestCameraCapture(DocTarget.ID_PROOF) },
                                 onPickGallery = { launchPhotoPicker(DocTarget.ID_PROOF) },
@@ -468,7 +488,7 @@ fun FarmerFormScreen(
                             HorizontalDivider(color = BorderGray)
                             Spacer(Modifier.height(14.dp))
                             DocumentPhotoRow(
-                                label = "Bank Passbook / Bank Document",
+                                label = strings.bankPassbookPhoto,
                                 photoPath = state.bankPassbookPhotoPath,
                                 onCaptureCamera = { requestCameraCapture(DocTarget.PASSBOOK) },
                                 onPickGallery = { launchPhotoPicker(DocTarget.PASSBOOK) },
@@ -491,12 +511,15 @@ fun FarmerFormScreen(
                                 Spacer(Modifier.width(10.dp))
                                 Column {
                                     Text(
-                                        if (state.isEditMode) "Farmer Details Updated!" else "Farmer Added Successfully",
+                                        strings.farmerSavedSuccess,
                                         fontWeight = FontWeight.Bold,
                                         color = BhoomgaadiDarkGreen,
                                         fontSize = 16.sp
                                     )
-                                    Text("Saved offline to SQLite Farmer Master.", style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        if (isHindi) "ऑफ़लाइन डेटाबेस में सेव हो गया।" else "Saved offline to SQLite Farmer Master.",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
                                 }
                             }
                         }
@@ -504,7 +527,7 @@ fun FarmerFormScreen(
                             if (saved.farmerPhotoPath.isNotBlank() && File(saved.farmerPhotoPath).exists()) {
                                 AsyncImage(
                                     model = File(saved.farmerPhotoPath),
-                                    contentDescription = "Farmer Photo",
+                                    contentDescription = strings.farmerPhoto,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .size(84.dp)
@@ -514,15 +537,15 @@ fun FarmerFormScreen(
                             }
                             KeyValueTable(
                                 rows = listOf(
-                                    "Aadhaar Number" to formatAadhaarSpaced(saved.aadhaarNumber),
-                                    "Farmer Name" to saved.farmerName,
-                                    "Father / Husband" to saved.fatherOrHusbandName,
-                                    "Block" to saved.block,
-                                    "Cluster" to saved.cluster,
-                                    "Village" to saved.village,
-                                    "SHG Name" to saved.shgName,
-                                    "Membership Status" to saved.membershipStatus.label,
-                                    "Bank Account" to if (saved.fullAccountNumber.isBlank()) "None"
+                                    strings.aadhaar12Digit to formatAadhaarSpaced(saved.aadhaarNumber),
+                                    strings.farmerNameLabel to saved.farmerName,
+                                    strings.fatherHusbandName to saved.fatherOrHusbandName,
+                                    strings.block to saved.block,
+                                    strings.cluster to saved.cluster,
+                                    strings.village to saved.village,
+                                    strings.shgNameLabel to saved.shgName,
+                                    strings.membershipStatusLabel to saved.membershipStatus.labelFor(strings.language),
+                                    strings.accountNumberLabel to if (saved.fullAccountNumber.isBlank()) (if (isHindi) "नहीं" else "None")
                                     else "******${saved.fullAccountNumber.takeLast(4)} (${saved.bankName.ifBlank { saved.ifsc }})"
                                 )
                             )
@@ -563,12 +586,12 @@ fun FarmerFormScreen(
         var newVillageText by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showAddVillageDialog = false },
-            title = { Text("Add Village to ${state.cluster}", fontWeight = FontWeight.Bold) },
+            title = { Text("${strings.addVillageTitle} (${state.cluster})", fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = newVillageText,
                     onValueChange = { newVillageText = it },
-                    label = { Text("Village Name") },
+                    label = { Text(strings.village) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -579,9 +602,9 @@ fun FarmerFormScreen(
                         viewModel.addCustomVillageForCurrentCluster(newVillageText)
                         showAddVillageDialog = false
                     }
-                }) { Text("Add") }
+                }) { Text(strings.add) }
             },
-            dismissButton = { TextButton(onClick = { showAddVillageDialog = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { showAddVillageDialog = false }) { Text(strings.cancel) } }
         )
     }
 }
@@ -594,6 +617,7 @@ private fun DocumentPhotoRow(
     onPickGallery: () -> Unit,
     onClear: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(label, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
         Spacer(Modifier.height(8.dp))
@@ -618,7 +642,7 @@ private fun DocumentPhotoRow(
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
                 ) {
-                    Icon(Icons.Filled.Close, contentDescription = "Remove photo", tint = Color.White)
+                    Icon(Icons.Filled.Close, contentDescription = strings.delete, tint = Color.White)
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -633,7 +657,7 @@ private fun DocumentPhotoRow(
             ) {
                 Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (photoPath.isBlank()) "Camera" else "Retake")
+                Text(if (photoPath.isBlank()) strings.takePhoto else strings.replacePhoto)
             }
             OutlinedButton(
                 onClick = onPickGallery,
@@ -644,7 +668,7 @@ private fun DocumentPhotoRow(
             ) {
                 Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Gallery")
+                Text(strings.chooseFromGallery)
             }
         }
     }

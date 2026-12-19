@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.domain.model.AppLanguage
 import com.example.domain.model.ProductBreakdownItem
 import com.example.ui.components.*
 import com.example.ui.i18n.LocalAppStrings
@@ -42,6 +43,8 @@ fun DashboardScreen(
     val locations by viewModel.locationBreakdown.collectAsStateWithLifecycle()
     val auditLogs by viewModel.recentAuditLogs.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
+    val isHindi = strings.language == AppLanguage.HINDI
+    val allLocationsLabel = if (isHindi) "सभी केंद्र" else "All Locations"
 
     val locationOptions = remember(allLocations) {
         listOf("") + allLocations.map { it.locationName }
@@ -49,7 +52,7 @@ fun DashboardScreen(
 
     BhoomgaadiScaffold(
         title = strings.dashboard,
-        subtitle = "${selectedPeriod.label} • ${selectedLocation.ifBlank { "All Locations" }}",
+        subtitle = "${selectedPeriod.labelFor(strings.language)} • ${selectedLocation.ifBlank { allLocationsLabel }}",
         onBack = onBack
     ) { padding ->
         Box(
@@ -72,19 +75,19 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     SimpleDropdown(
-                        label = "Period",
-                        selectedText = selectedPeriod.label,
+                        label = if (isHindi) "अवधि" else "Period",
+                        selectedText = selectedPeriod.labelFor(strings.language),
                         items = DashboardPeriod.entries,
-                        itemLabel = { it.label },
+                        itemLabel = { it.labelFor(strings.language) },
                         onSelected = viewModel::selectPeriod,
                         testTag = "dashboard_period_dropdown",
                         modifier = Modifier.weight(1f)
                     )
                     SimpleDropdown(
-                        label = "Location",
-                        selectedText = selectedLocation.ifBlank { "All Locations" },
+                        label = strings.locationLabel,
+                        selectedText = selectedLocation.ifBlank { allLocationsLabel },
                         items = locationOptions,
-                        itemLabel = { it.ifBlank { "All Locations" } },
+                        itemLabel = { it.ifBlank { allLocationsLabel } },
                         onSelected = viewModel::selectLocation,
                         testTag = "dashboard_location_dropdown",
                         modifier = Modifier.weight(1f)
@@ -94,18 +97,22 @@ fun DashboardScreen(
                 // 2x2 Pastel KPI Grid matching Layout 3 Screen 8
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     PastelKpiCard(
-                        title = "Total Bills",
+                        title = strings.kpiTotalBills,
                         value = summary.totalBillsConfirmed.toString(),
-                        subtitle = if (summary.totalBillsCancelled > 0) "${summary.totalBillsCancelled} cancelled" else "Finalized",
+                        subtitle = if (summary.totalBillsCancelled > 0) {
+                            if (isHindi) "${summary.totalBillsCancelled} रद्द" else "${summary.totalBillsCancelled} cancelled"
+                        } else {
+                            strings.finalizedOnly
+                        },
                         icon = Icons.AutoMirrored.Filled.ReceiptLong,
                         bgColor = BhoomgaadiLightGreen,
                         accentColor = BhoomgaadiDarkGreen,
                         modifier = Modifier.weight(1f)
                     )
                     PastelKpiCard(
-                        title = "Total Farmers",
+                        title = strings.kpiTotalFarmers,
                         value = summary.totalFarmersProcured.toString(),
-                        subtitle = "$registeredFarmers in master",
+                        subtitle = if (isHindi) "मास्टर में $registeredFarmers" else "$registeredFarmers in master",
                         icon = Icons.Filled.People,
                         bgColor = SecondaryLightBlue,
                         accentColor = SecondaryBlue,
@@ -115,18 +122,18 @@ fun DashboardScreen(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     PastelKpiCard(
-                        title = "Total Weight (kg)",
+                        title = "${strings.kpiTotalWeight} (kg)",
                         value = formatQty(summary.totalQuantityKg),
-                        subtitle = "Net weight",
+                        subtitle = strings.netWeightKg,
                         icon = Icons.Filled.Scale,
                         bgColor = ProcurementLightOrange,
                         accentColor = ProcurementOrange,
                         modifier = Modifier.weight(1f)
                     )
                     PastelKpiCard(
-                        title = "Total Amount (₹)",
+                        title = "${strings.kpiTotalProcurement} (₹)",
                         value = formatCurrencyWhole(summary.totalAmountInr),
-                        subtitle = "${summary.pendingUploads} PDFs pending sync",
+                        subtitle = if (isHindi) "${summary.pendingUploads} PDF सिंक लंबित" else "${summary.pendingUploads} PDFs pending sync",
                         icon = Icons.Filled.CurrencyRupee,
                         bgColor = DangerLightRed,
                         accentColor = DangerRed,
@@ -135,9 +142,9 @@ fun DashboardScreen(
                 }
 
                 // Vertical Colored Bar Chart: Procurement by Product (kg) matching Layout 3 Screen 8
-                SectionCard(title = "Procurement by Product (kg)") {
+                SectionCard(title = strings.topProductsTitle) {
                     if (products.isEmpty()) {
-                        Text("No finalized procurement records in this period.", color = TextSecondary)
+                        Text(strings.noDataYet, color = TextSecondary)
                     } else {
                         ProductVerticalBarChart(products = products.take(6))
                     }
@@ -145,7 +152,7 @@ fun DashboardScreen(
 
                 // Location Breakdown
                 if (locations.isNotEmpty()) {
-                    SectionCard(title = "Location Breakdown") {
+                    SectionCard(title = strings.villageSummaryTitle) {
                         locations.forEachIndexed { idx, loc ->
                             Row(
                                 modifier = Modifier
@@ -157,7 +164,8 @@ fun DashboardScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(loc.locationName, fontWeight = FontWeight.SemiBold)
                                     Text(
-                                        "${loc.billCount} bills • ${formatQty(loc.totalQuantityKg)} kg",
+                                        if (isHindi) "${loc.billCount} बिल • ${formatQty(loc.totalQuantityKg)} किग्रा"
+                                        else "${loc.billCount} bills • ${formatQty(loc.totalQuantityKg)} kg",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
@@ -176,10 +184,15 @@ fun DashboardScreen(
 
                 // Recent Activity / Audit Log
                 if (auditLogs.isNotEmpty()) {
-                    SectionCard(title = "Recent Activity Log") {
+                    SectionCard(title = if (isHindi) "हालिया गतिविधि लॉग" else "Recent Activity Log") {
                         auditLogs.take(10).forEachIndexed { idx, log ->
                             Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                                Text(log.actionType.label, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = BhoomgaadiDarkGreen)
+                                Text(
+                                    log.actionType.labelFor(strings.language),
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    color = BhoomgaadiDarkGreen
+                                )
                                 Text(log.summary, style = MaterialTheme.typography.bodySmall)
                                 Text(
                                     "${log.performedBy} • ${formatDateTime(log.timestampMillis)}",

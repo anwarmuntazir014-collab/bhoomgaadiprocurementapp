@@ -19,6 +19,7 @@ import com.example.ui.screens.billing.ReceiptPreviewScreen
 import com.example.ui.screens.dashboard.DashboardScreen
 import com.example.ui.screens.dashboard.DashboardViewModel
 import com.example.ui.screens.export.ExportScreen
+import com.example.ui.screens.farmer.FarmerDirectoryScreen
 import com.example.ui.screens.farmer.FarmerFormScreen
 import com.example.ui.screens.farmer.FarmerSearchScreen
 import com.example.ui.screens.farmer.FarmerViewModel
@@ -32,6 +33,7 @@ import com.example.ui.screens.settings.SettingsViewModel
 object Routes {
     const val HOME = "home"
     const val FARMERS = "farmers"
+    const val FARMER_DIRECTORY = "farmer_directory"
     const val FARMER_FORM = "farmer_form?farmerUuid={farmerUuid}&aadhaar={aadhaar}"
     const val CREATE_BILL = "create_bill?farmerUuid={farmerUuid}&editBillUuid={editBillUuid}"
     const val RECEIPT_PREVIEW = "receipt_preview/{billUuid}"
@@ -75,15 +77,21 @@ fun BhoomgaadiNavHost(
     val dashboardVm: DashboardViewModel = viewModel(factory = DashboardViewModel.Factory(app.repository))
     val settingsVm: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory(app.repository))
 
+    val farmerCount by farmerVm.farmerCount.collectAsStateWithLifecycle()
+
     NavHost(navController = navController, startDestination = Routes.HOME) {
         composable(Routes.HOME) {
             HomeScreen(
                 currentUser = currentUser,
                 currentLanguage = language,
+                farmerCount = farmerCount,
                 onToggleLanguage = authViewModel::toggleLanguage,
                 onSearchFarmer = {
                     farmerVm.resetAadhaarLookup()
                     navController.navigate(Routes.FARMERS)
+                },
+                onOpenFarmerDirectory = {
+                    navController.navigate(Routes.FARMER_DIRECTORY)
                 },
                 onAddFarmer = { navController.navigate(Routes.farmerForm()) },
                 onOpenDashboard = { navController.navigate(Routes.DASHBOARD) },
@@ -91,6 +99,18 @@ fun BhoomgaadiNavHost(
                 onOpenExport = { navController.navigate(Routes.EXPORT) },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                 onLogout = { authViewModel.logout() }
+            )
+        }
+
+        composable(Routes.FARMER_DIRECTORY) {
+            FarmerDirectoryScreen(
+                viewModel = farmerVm,
+                onBack = { navController.popBackStack() },
+                onAddFarmer = { navController.navigate(Routes.farmerForm()) },
+                onSelectFarmer = { selected ->
+                    farmerVm.selectFoundFarmer(selected)
+                    navController.navigate(Routes.FARMERS)
+                }
             )
         }
 

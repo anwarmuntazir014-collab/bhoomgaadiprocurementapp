@@ -1,7 +1,6 @@
 package com.example.ui.screens.history
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,7 +13,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -34,6 +32,8 @@ import com.example.ui.theme.*
 import kotlinx.coroutines.launch
 import java.io.File
 
+private val WhatsAppGreen = Color(0xFF1FAF38)
+
 @Composable
 fun BillDetailScreen(
     billUuid: String,
@@ -49,6 +49,7 @@ fun BillDetailScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val strings = LocalAppStrings.current
+    val language = strings.language
 
     var showCancelDialog by remember { mutableStateOf(false) }
     var selectedCancelReason by remember { mutableStateOf(CancellationReason.INCORRECT_WEIGHT) }
@@ -64,7 +65,7 @@ fun BillDetailScreen(
                 res.fold(
                     onSuccess = { path -> action(File(path)) },
                     onFailure = { err ->
-                        scope.launch { snackbarHostState.showSnackbar(err.message ?: "Unable to generate PDF") }
+                        scope.launch { snackbarHostState.showSnackbar(err.message ?: "PDF error") }
                     }
                 )
             }
@@ -72,7 +73,7 @@ fun BillDetailScreen(
     }
 
     BhoomgaadiScaffold(
-        title = "Bill Details",
+        title = strings.billDetails,
         subtitle = bill?.header?.billNumber,
         onBack = onBack,
         snackbarHostState = snackbarHostState
@@ -104,7 +105,6 @@ fun BillDetailScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Header Status Card (Layout 3 Screen 4)
                 Surface(
                     color = if (isCancelled) DangerLightRed else BhoomgaadiLightGreen,
                     shape = RoundedCornerShape(12.dp),
@@ -118,59 +118,64 @@ fun BillDetailScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Bill No. ${h.billNumber}",
+                                text = "${strings.billNumber}: ${h.billNumber}",
                                 fontFamily = JetBrainsMono,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = if (isCancelled) DangerRed else BhoomgaadiDarkGreen
                             )
                             Text(
-                                text = "Date: ${formatDateTime(h.billDateMillis)}",
+                                text = "${strings.dateLabel}: ${formatDateTime(h.billDateMillis)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
                             if (h.revisionNumber > 0) {
                                 Text(
-                                    text = "Revision #${h.revisionNumber} by ${h.lastEditedBy} • Reason: ${h.lastEditReason}",
+                                    text = "${strings.revisionLabel} #${h.revisionNumber} • ${h.lastEditedBy} • ${h.lastEditReason}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = SecondaryBlue
                                 )
                             }
                         }
                         StatusPill(
-                            text = h.billStatus.label,
+                            text = h.billStatus.labelFor(language),
                             bgColor = if (isCancelled) DangerRed else BhoomgaadiDarkGreen,
                             fgColor = Color.White
                         )
                     }
                 }
 
-                // Farmer Details
-                SectionCard(title = "Farmer Details") {
+                SectionCard(title = strings.farmerDetails) {
                     KeyValueTable(
                         rows = listOf(
-                            "Name" to h.farmerNameSnapshot,
-                            "Aadhaar" to formatAadhaarSpaced(h.farmerAadhaarSnapshot),
-                            "Village / Block" to "${h.farmerVillageSnapshot}, ${h.farmerBlockSnapshot}",
-                            "Membership" to if (h.membershipEnrolled) "Member (Enrolled ₹${h.membershipAmountInr.toInt()})" else h.farmerMembershipSnapshot.label,
-                            "Bank / Account" to if (h.accountNumberSnapshot.isNotBlank()) "${h.bankNameSnapshot} • ${h.accountNumberSnapshot}" else "No Bank Account"
+                            strings.farmerNameLabel to h.farmerNameSnapshot,
+                            strings.aadhaar12Digit to formatAadhaarSpaced(h.farmerAadhaarSnapshot),
+                            "${strings.village} / ${strings.block}" to "${h.farmerVillageSnapshot}, ${h.farmerBlockSnapshot}",
+                            strings.membershipStatusLabel to if (h.membershipEnrolled) {
+                                "${strings.membershipFeeLabel} (₹${h.membershipAmountInr.toInt()})"
+                            } else {
+                                h.farmerMembershipSnapshot.labelFor(language)
+                            },
+                            strings.bankDetails to if (h.accountNumberSnapshot.isNotBlank()) {
+                                "${h.bankNameSnapshot} • ${h.accountNumberSnapshot}"
+                            } else {
+                                strings.noBankAdded
+                            }
                         )
                     )
                 }
 
-                // Procurement Details
-                SectionCard(title = "Procurement Details") {
+                SectionCard(title = strings.billInformation) {
                     KeyValueTable(
                         rows = listOf(
-                            "Location" to h.locationNameSnapshot,
-                            "Temporary Godown" to h.godownNameSnapshot,
-                            "Authorized Signatory" to h.authorizedSignatory,
-                            "Operator" to h.operatorName
+                            strings.locationLabel to h.locationNameSnapshot,
+                            strings.godownLabel to h.godownNameSnapshot,
+                            strings.authorizedSignatory to h.authorizedSignatory,
+                            strings.displayName to h.operatorName
                         )
                     )
                 }
 
-                // Produce Items & Totals
-                SectionCard(title = "Items (${current.items.size})") {
+                SectionCard(title = "${strings.itemsInCurrentBill} (${current.items.size})") {
                     current.items.sortedBy { it.lineOrder }.forEachIndexed { idx, item ->
                         Row(
                             modifier = Modifier
@@ -181,8 +186,7 @@ fun BillDetailScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("${idx + 1}. ${item.stockItemNameSnapshot}", fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    "${item.bagCount} bags • ${formatQty(item.netQuantityKg)} kg @ ₹${formatQty(item.ratePerKg)}" +
-                                        if (item.moisturePercent.isNotBlank()) " • M:${item.moisturePercent}%" else "",
+                                    "${item.bagCount} ${strings.bagsLabel} • ${formatQty(item.netQuantityKg)} kg @ ₹${formatQty(item.ratePerKg)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )
@@ -195,11 +199,11 @@ fun BillDetailScreen(
                     Spacer(Modifier.height(10.dp))
                     HorizontalDivider(color = BhoomgaadiDarkGreen)
                     Spacer(Modifier.height(6.dp))
-                    InfoRow("Total Bags", h.totalBags.toString(), boldValue = true)
-                    InfoRow("Total Weight (kg)", formatQty(h.totalQuantityKg), boldValue = true, monoValue = true)
-                    InfoRow("Procurement Amount (₹)", formatCurrency(procAmt), boldValue = true, monoValue = true)
+                    InfoRow(strings.totalBags, h.totalBags.toString(), boldValue = true)
+                    InfoRow(strings.totalWeightKg, formatQty(h.totalQuantityKg), boldValue = true, monoValue = true)
+                    InfoRow(strings.procurementAmount, formatCurrency(procAmt), boldValue = true, monoValue = true)
                     if (h.membershipAmountInr > 0.0) {
-                        InfoRow("Membership Amount (₹)", formatCurrency(h.membershipAmountInr), boldValue = true, monoValue = true)
+                        InfoRow(strings.membershipFeeLabel, formatCurrency(h.membershipAmountInr), boldValue = true, monoValue = true)
                     }
 
                     Spacer(Modifier.height(8.dp))
@@ -215,7 +219,7 @@ fun BillDetailScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Total Payable (₹)", fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen)
+                            Text(strings.totalPayable, fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen)
                             Text(
                                 formatCurrency(h.totalAmountInr),
                                 fontSize = 19.sp,
@@ -227,11 +231,36 @@ fun BillDetailScreen(
                     }
                 }
 
-                // Bill Actions matching Layout 3 Screen 5
-                SectionCard(title = "Bill Actions") {
+                SectionCard(title = strings.billSummary) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         FieldActionButton(
-                            text = "View PDF / Receipt Preview",
+                            text = strings.shareOnWhatsApp,
+                            icon = Icons.Filled.Chat,
+                            color = WhatsAppGreen,
+                            testTag = "bill_detail_whatsapp_btn",
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                val caption = "${strings.brandName} • ${strings.billNumber}: ${h.billNumber}\n" +
+                                    "${strings.farmerNameLabel}: ${h.farmerNameSnapshot}\n" +
+                                    "${strings.dateLabel}: ${formatShortDate(h.billDateMillis)}\n" +
+                                    "${strings.totalPayable}: ${formatCurrency(h.totalAmountInr)}"
+                                ensurePdf { file ->
+                                    val opened = PdfPrintShareHelper.sharePdfToWhatsApp(
+                                        context = context,
+                                        file = file,
+                                        caption = caption,
+                                        fallbackChooserTitle = strings.sharePdf
+                                    )
+                                    if (!opened) {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(strings.whatsAppFallbackNotice)
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                        FieldActionButton(
+                            text = strings.viewReceipt,
                             icon = Icons.Filled.PictureAsPdf,
                             color = SecondaryBlue,
                             testTag = "bill_detail_view_pdf_btn",
@@ -239,7 +268,7 @@ fun BillDetailScreen(
                             onClick = { onOpenReceiptPreview(h.billUuid) }
                         )
                         FieldActionButton(
-                            text = "Print / Reprint",
+                            text = strings.reprintReceipt,
                             icon = Icons.Filled.Print,
                             color = BhoomgaadiDarkGreen,
                             testTag = "bill_detail_print_btn",
@@ -247,16 +276,16 @@ fun BillDetailScreen(
                             onClick = { ensurePdf { PdfPrintShareHelper.printPdf(context, it, h.billNumber) } }
                         )
                         FieldActionButton(
-                            text = "Share PDF",
+                            text = strings.sharePdf,
                             icon = Icons.Filled.Share,
                             color = SecondaryLightBlue,
                             contentColor = SecondaryBlue,
                             testTag = "bill_detail_share_btn",
                             modifier = Modifier.fillMaxWidth(),
-                            onClick = { ensurePdf { PdfPrintShareHelper.shareFile(context, it, "application/pdf", "Share ${h.billNumber}.pdf") } }
+                            onClick = { ensurePdf { PdfPrintShareHelper.shareFile(context, it, "application/pdf", "${strings.sharePdf}: ${h.billNumber}.pdf") } }
                         )
                         FieldActionButton(
-                            text = "Save to Drive",
+                            text = strings.saveToDrive,
                             icon = Icons.Filled.CloudUpload,
                             color = SecondaryLightBlue,
                             contentColor = SecondaryBlue,
@@ -266,20 +295,19 @@ fun BillDetailScreen(
                                 val prefs = AppPreferences(context)
                                 if (!prefs.isDriveConfigured) {
                                     scope.launch {
-                                        snackbarHostState.showSnackbar("Google Drive Sync is not configured yet. Ask Admin to set it up in Settings.")
+                                        snackbarHostState.showSnackbar(strings.driveNotConfiguredMsg)
                                     }
                                 } else {
                                     ensurePdf {
                                         DriveUploadWorker.enqueue(context)
                                         scope.launch {
-                                            snackbarHostState.showSnackbar("Queued ${h.billNumber}.pdf for Google Drive upload.")
+                                            snackbarHostState.showSnackbar(strings.syncQueued)
                                         }
                                     }
                                 }
                             }
                         )
 
-                        // Role-aware Audited Bill Edit button
                         if (!isCancelled) {
                             FieldActionButton(
                                 text = strings.editBill,
@@ -290,24 +318,16 @@ fun BillDetailScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = { onEditBill(h.billUuid) }
                             )
-                            if (!canEdit && currentUser.role == UserRole.OFFICER) {
-                                Text(
-                                    text = "Procurement Officers can only edit bills created today. Ask an Admin to revise older bills.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
-                                )
-                            }
                         }
                     }
                 }
 
-                // Document Status Card (Layout 3 Screen 5)
-                SectionCard(title = "Document Status") {
+                SectionCard(title = strings.offlinePdfStorage) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = BhoomgaadiGreen)
                         Spacer(Modifier.width(8.dp))
                         Column {
-                            Text("PDF Generated Offline", fontWeight = FontWeight.Bold)
+                            Text(strings.offlinePdfSavedAt, fontWeight = FontWeight.Bold)
                             Text(
                                 h.publicPdfDisplayPath.ifBlank { "${BillPdfGenerator.PUBLIC_FOLDER_DISPLAY}/${h.billNumber}.pdf" },
                                 style = MaterialTheme.typography.bodySmall,
@@ -325,17 +345,14 @@ fun BillDetailScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Column {
-                            Text("Google Drive Sync: ${h.driveUploadStatus.label}", fontWeight = FontWeight.Bold)
-                            Text(
-                                if (uploaded) "Drive File ID: ${h.driveFileId}" else "Stored safely offline on device; will sync when Drive is configured.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
-                            )
+                            Text("Google Drive: ${h.driveUploadStatus.labelFor(language)}", fontWeight = FontWeight.Bold)
+                            if (uploaded && h.driveFileId.isNotBlank()) {
+                                Text(h.driveFileId, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            }
                         }
                     }
                 }
 
-                // Cancel / Void Bill button (Layout 3 Screen 5 & 6)
                 if (!isCancelled) {
                     FieldActionButton(
                         text = strings.cancelVoidBill,
@@ -347,21 +364,20 @@ fun BillDetailScreen(
                         onClick = { showCancelDialog = true }
                     )
                 } else {
-                    SectionCard(title = "Cancellation Details", containerColor = DangerLightRed) {
-                        InfoRow("Reason", h.cancellationReason?.label ?: "Cancelled", boldValue = true)
+                    SectionCard(title = strings.cancelVoidBill, containerColor = DangerLightRed) {
+                        InfoRow(strings.cancellationReason, h.cancellationReason?.labelFor(language) ?: BillStatus.CANCELLED.labelFor(language), boldValue = true)
                         if (h.cancellationNotes.isNotBlank()) {
-                            InfoRow("Notes", h.cancellationNotes)
+                            InfoRow(strings.cancellationNotes, h.cancellationNotes)
                         }
-                        h.cancelledAtMillis?.let { InfoRow("Cancelled At", formatDateTime(it)) }
+                        h.cancelledAtMillis?.let { InfoRow(strings.dateLabel, formatDateTime(it)) }
                     }
                 }
 
-                // Audit History Trail
                 if (auditLogs.isNotEmpty()) {
-                    SectionCard(title = "Audit History (${auditLogs.size})") {
+                    SectionCard(title = "${strings.editHistoryTitle} (${auditLogs.size})") {
                         auditLogs.forEachIndexed { idx, log ->
                             Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                                Text(log.actionType.label, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BhoomgaadiDarkGreen)
+                                Text(log.actionType.labelFor(language), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BhoomgaadiDarkGreen)
                                 Text(log.summary, style = MaterialTheme.typography.bodySmall)
                                 Text(
                                     "${log.performedBy} • ${formatDateTime(log.timestampMillis)}",
@@ -377,36 +393,23 @@ fun BillDetailScreen(
         }
     }
 
-    // Cancel Bill Confirmation Dialog matching Layout 3 Screen 6
     if (showCancelDialog) {
         AlertDialog(
             onDismissRequest = { showCancelDialog = false },
-            title = { Text("Cancel / Void Bill", color = DangerRed, fontWeight = FontWeight.Bold) },
+            title = { Text(strings.cancelVoidBill, color = DangerRed, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Surface(
-                        color = DangerLightRed,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            "This will permanently mark the bill as Cancelled/Void and update the PDF. This action cannot be undone.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DangerRed,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
                     SimpleDropdown(
-                        label = "Reason for Cancellation *",
-                        selectedText = selectedCancelReason.label,
+                        label = strings.cancellationReason,
+                        selectedText = selectedCancelReason.labelFor(language),
                         items = CancellationReason.entries,
-                        itemLabel = { it.label },
+                        itemLabel = { it.labelFor(language) },
                         onSelected = { selectedCancelReason = it }
                     )
                     OutlinedTextField(
                         value = cancelNotes,
                         onValueChange = { cancelNotes = it },
-                        label = { Text("Additional Remarks (Optional)") },
+                        label = { Text("${strings.cancellationNotes} (${strings.optional})") },
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -419,19 +422,19 @@ fun BillDetailScreen(
                             showCancelDialog = false
                             scope.launch {
                                 res.fold(
-                                    onSuccess = { snackbarHostState.showSnackbar("Bill cancelled and PDF updated.") },
-                                    onFailure = { snackbarHostState.showSnackbar(it.message ?: "Cancellation failed.") }
+                                    onSuccess = { snackbarHostState.showSnackbar("${BillStatus.CANCELLED.labelFor(language)} ✓") },
+                                    onFailure = { snackbarHostState.showSnackbar(it.message ?: "Error") }
                                 )
                             }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
                 ) {
-                    Text("Cancel Bill", color = Color.White)
+                    Text(strings.confirm)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showCancelDialog = false }) { Text("Back") }
+                TextButton(onClick = { showCancelDialog = false }) { Text(strings.cancel) }
             }
         )
     }

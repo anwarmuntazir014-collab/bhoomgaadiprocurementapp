@@ -27,6 +27,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.AppPreferences
 import com.example.data.local.entities.UserEntity
 import com.example.data.repository.ProcurementRepository
+import com.example.domain.model.AppLanguage
 import com.example.domain.model.UserRole
 import com.example.export.CsvExportManager
 import com.example.export.DatabaseBackupManager
@@ -34,6 +35,7 @@ import com.example.export.FarmerImportSummary
 import com.example.pdf.PdfPrintShareHelper
 import com.example.sync.DriveService
 import com.example.sync.DriveUploadWorker
+import com.example.sync.PeriodicDriveSyncWorker
 import com.example.ui.components.*
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.screens.dashboard.DashboardViewModel
@@ -41,6 +43,9 @@ import com.example.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun ExportScreen(
@@ -56,6 +61,7 @@ fun ExportScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val strings = LocalAppStrings.current
+    val isHindi = strings.language == AppLanguage.HINDI
     val summary by dashboardViewModel.summary.collectAsStateWithLifecycle()
 
     var isBusy by remember { mutableStateOf(false) }
@@ -75,11 +81,17 @@ fun ExportScreen(
                     onSuccess = { importRes ->
                         lastImportSummary = importRes
                         snackbarHostState.showSnackbar(
-                            "Imported: ${importRes.addedCount} added, ${importRes.updatedCount} updated."
+                            if (isHindi) {
+                                "इम्पोर्ट पूर्ण: ${importRes.addedCount} नए जोड़े गए, ${importRes.updatedCount} अपडेट हुए।"
+                            } else {
+                                "Imported: ${importRes.addedCount} added, ${importRes.updatedCount} updated."
+                            }
                         )
                     },
                     onFailure = { err ->
-                        snackbarHostState.showSnackbar(err.message ?: "Excel import failed.")
+                        snackbarHostState.showSnackbar(
+                            err.message ?: if (isHindi) "एक्सेल इम्पोर्ट विफल रहा।" else "Excel import failed."
+                        )
                     }
                 )
             }
@@ -98,8 +110,17 @@ fun ExportScreen(
                 val res = csvExportManager.writeFarmerImportTemplateToUri(uri)
                 isBusy = false
                 res.fold(
-                    onSuccess = { snackbarHostState.showSnackbar("Empty Excel template saved! Fill rows & import here.") },
-                    onFailure = { snackbarHostState.showSnackbar(it.message ?: "Could not save template.") }
+                    onSuccess = {
+                        snackbarHostState.showSnackbar(
+                            if (isHindi) "खाली एक्सेल टेम्पलेट सेव हो गया! डेटा भरकर यहीं से इम्पोर्ट करें।"
+                            else "Empty Excel template saved! Fill rows & import here."
+                        )
+                    },
+                    onFailure = {
+                        snackbarHostState.showSnackbar(
+                            it.message ?: if (isHindi) "टेम्पलेट सेव नहीं हो सका।" else "Could not save template."
+                        )
+                    }
                 )
             }
         }
@@ -115,8 +136,17 @@ fun ExportScreen(
                 val res = backupManager.exportBackupToUri(uri)
                 isBusy = false
                 res.fold(
-                    onSuccess = { snackbarHostState.showSnackbar("SQLite backup saved successfully.") },
-                    onFailure = { snackbarHostState.showSnackbar(it.message ?: "Backup failed.") }
+                    onSuccess = {
+                        snackbarHostState.showSnackbar(
+                            if (isHindi) "SQLite बैकअप सफलतापूर्वक सेव हो गया।"
+                            else "SQLite backup saved successfully."
+                        )
+                    },
+                    onFailure = {
+                        snackbarHostState.showSnackbar(
+                            it.message ?: if (isHindi) "बैकअप विफल रहा।" else "Backup failed."
+                        )
+                    }
                 )
             }
         }
@@ -133,9 +163,16 @@ fun ExportScreen(
                 isBusy = false
                 res.fold(
                     onSuccess = {
-                        snackbarHostState.showSnackbar("Database restored! Restart the app if needed to refresh all screens.")
+                        snackbarHostState.showSnackbar(
+                            if (isHindi) "डेटाबेस रीस्टोर हो गया! सभी स्क्रीन रिफ्रेश करने के लिए ऐप दोबारा खोलें।"
+                            else "Database restored! Restart the app if needed to refresh all screens."
+                        )
                     },
-                    onFailure = { snackbarHostState.showSnackbar(it.message ?: "Restore failed.") }
+                    onFailure = {
+                        snackbarHostState.showSnackbar(
+                            it.message ?: if (isHindi) "रीस्टोर विफल रहा।" else "Restore failed."
+                        )
+                    }
                 )
             }
         }
@@ -143,7 +180,7 @@ fun ExportScreen(
 
     BhoomgaadiScaffold(
         title = strings.exportData,
-        subtitle = "Excel Import, Reports & Offline Backup",
+        subtitle = if (isHindi) "एक्सेल इम्पोर्ट, रिपोर्ट और ऑफ़लाइन बैकअप" else "Excel Import, Reports & Offline Backup",
         onBack = onBack,
         snackbarHostState = snackbarHostState
     ) { padding ->
@@ -168,14 +205,54 @@ fun ExportScreen(
                     )
                 }
 
+                // Auto-Sync Status Card (30-min periodic sync: PDFs + Latest & Daily Excel/.db)
+                SectionCard(
+                    title = strings.autoSync30mTitle,
+                    containerColor = if (prefs.isDriveConfigured && prefs.periodicDriveSyncEnabled) BhoomgaadiLightGreen else SlateTileBg
+                ) {
+                    val lastSyncText = if (prefs.lastAutoSyncTimestamp > 0L) {
+                        "${formatDateTime(prefs.lastAutoSyncTimestamp)} • ${prefs.lastAutoSyncSummary}"
+                    } else {
+                        strings.neverSynced
+                    }
+                    InfoRow(strings.lastAutoSyncLabel, lastSyncText, boldValue = true)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = strings.autoSync30mSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    FieldActionButton(
+                        text = strings.syncNowFull,
+                        icon = Icons.Filled.Sync,
+                        color = BhoomgaadiDarkGreen,
+                        enabled = !isBusy,
+                        testTag = "export_sync_now_full_btn",
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            if (!prefs.isDriveConfigured) {
+                                scope.launch { snackbarHostState.showSnackbar(strings.driveNotConfiguredMsg) }
+                            } else {
+                                PeriodicDriveSyncWorker.runNow(context, forceBackup = true)
+                                scope.launch { snackbarHostState.showSnackbar(strings.syncQueued) }
+                            }
+                        }
+                    )
+                }
+
                 // 1. Direct .xlsx / .csv Farmer Master Import (Admin Only)
                 if (currentUser.role == UserRole.ADMIN) {
                     SectionCard(
-                        title = "Master Data Import (Admin)",
+                        title = if (isHindi) "मास्टर डेटा इम्पोर्ट (एडमिन)" else "Master Data Import (Admin)",
                         containerColor = BhoomgaadiLightGreen
                     ) {
                         Text(
-                            text = "Load your existing Farmers Excel (.xlsx) or CSV sheet (Member & Non-Member). Automatically upserts by Aadhaar and builds Block → Cluster → Village dropdown lists.",
+                            text = if (isHindi) {
+                                "अपनी मौजूदा किसान एक्सेल (.xlsx) या CSV फ़ाइल लोड करें (सदस्य और गैर-सदस्य)। आधार नंबर से अपने आप अपडेट होगा और ब्लॉक → क्लस्टर → गाँव की सूची बन जाएगी।"
+                            } else {
+                                "Load your existing Farmers Excel (.xlsx) or CSV sheet (Member & Non-Member). Automatically upserts by Aadhaar and builds Block → Cluster → Village dropdown lists."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -185,7 +262,7 @@ fun ExportScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             FieldActionButton(
-                                text = "Save Template (.xlsx)",
+                                text = strings.saveTemplateXlsx,
                                 icon = Icons.Filled.Download,
                                 color = SecondaryBlue,
                                 enabled = !isBusy,
@@ -196,7 +273,7 @@ fun ExportScreen(
                                 }
                             )
                             FieldActionButton(
-                                text = "Share Template",
+                                text = strings.shareTemplateXlsx,
                                 icon = Icons.Filled.Share,
                                 color = CardWhite,
                                 contentColor = BhoomgaadiDarkGreen,
@@ -246,11 +323,11 @@ fun ExportScreen(
                             Spacer(Modifier.height(10.dp))
                             KeyValueTable(
                                 rows = listOf(
-                                    "Total Rows Read" to s.totalRowsRead.toString(),
-                                    "New Farmers Added" to s.addedCount.toString(),
-                                    "Existing Updated" to s.updatedCount.toString(),
-                                    "Skipped (Invalid Aadhaar)" to s.skippedCount.toString(),
-                                    "New Blocks / Clusters / Villages" to "${s.blocksAdded} / ${s.clustersAdded} / ${s.villagesAdded}"
+                                    (if (isHindi) "कुल पंक्तियाँ पढ़ी गईं" else "Total Rows Read") to s.totalRowsRead.toString(),
+                                    (if (isHindi) "नए किसान जोड़े गए" else "New Farmers Added") to s.addedCount.toString(),
+                                    (if (isHindi) "मौजूदा अपडेट हुए" else "Existing Updated") to s.updatedCount.toString(),
+                                    (if (isHindi) "छोड़े गए (अमान्य आधार)" else "Skipped (Invalid Aadhaar)") to s.skippedCount.toString(),
+                                    (if (isHindi) "नए ब्लॉक / क्लस्टर / गाँव" else "New Blocks / Clusters / Villages") to "${s.blocksAdded} / ${s.clustersAdded} / ${s.villagesAdded}"
                                 )
                             )
                         }
@@ -265,7 +342,7 @@ fun ExportScreen(
                             Icon(Icons.Filled.Lock, contentDescription = null, tint = TextSecondary)
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                "Excel Farmer Master Import is restricted to Admin accounts.",
+                                strings.adminOnlyExportNote,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -278,8 +355,8 @@ fun ExportScreen(
                     icon = Icons.Filled.Receipt,
                     iconBg = SecondaryLightBlue,
                     iconTint = SecondaryBlue,
-                    title = "Export Bills (CSV)",
-                    subtitle = "Export all finalized & cancelled procurement bills",
+                    title = strings.exportBillsCsv,
+                    subtitle = if (isHindi) "सभी पक्के और रद्द खरीद बिल एक्सपोर्ट करें" else "Export all finalized & cancelled procurement bills",
                     testTag = "export_bills_csv_btn",
                     enabled = !isBusy,
                     onClick = {
@@ -287,9 +364,13 @@ fun ExportScreen(
                             isBusy = true
                             runCatching { csvExportManager.exportBillsSummaryCsv() }
                                 .onSuccess { file ->
-                                    PdfPrintShareHelper.shareFile(context, file, "text/csv", "Share Bills CSV")
+                                    PdfPrintShareHelper.shareFile(context, file, "text/csv", strings.exportBillsCsv)
                                 }
-                                .onFailure { snackbarHostState.showSnackbar(it.message ?: "Export failed") }
+                                .onFailure {
+                                    snackbarHostState.showSnackbar(
+                                        it.message ?: if (isHindi) "एक्सपोर्ट विफल रहा" else "Export failed"
+                                    )
+                                }
                             isBusy = false
                         }
                     }
@@ -299,8 +380,8 @@ fun ExportScreen(
                     icon = Icons.Filled.People,
                     iconBg = SecondaryLightBlue,
                     iconTint = SecondaryBlue,
-                    title = "Export Farmers (CSV)",
-                    subtitle = "Export full farmer master data with Block/Cluster/Village & Bank details",
+                    title = strings.exportFarmersCsv,
+                    subtitle = if (isHindi) "ब्लॉक/क्लस्टर/गाँव और बैंक विवरण सहित पूरी किसान सूची" else "Export full farmer master data with Block/Cluster/Village & Bank details",
                     testTag = "export_farmers_csv_btn",
                     enabled = !isBusy,
                     onClick = {
@@ -308,9 +389,13 @@ fun ExportScreen(
                             isBusy = true
                             runCatching { csvExportManager.exportFarmersCsv() }
                                 .onSuccess { file ->
-                                    PdfPrintShareHelper.shareFile(context, file, "text/csv", "Share Farmers CSV")
+                                    PdfPrintShareHelper.shareFile(context, file, "text/csv", strings.exportFarmersCsv)
                                 }
-                                .onFailure { snackbarHostState.showSnackbar(it.message ?: "Export failed") }
+                                .onFailure {
+                                    snackbarHostState.showSnackbar(
+                                        it.message ?: if (isHindi) "एक्सपोर्ट विफल रहा" else "Export failed"
+                                    )
+                                }
                             isBusy = false
                         }
                     }
@@ -320,8 +405,8 @@ fun ExportScreen(
                     icon = Icons.Filled.Inventory2,
                     iconBg = SecondaryLightBlue,
                     iconTint = SecondaryBlue,
-                    title = "Export Items (CSV)",
-                    subtitle = "Export item-wise procurement ledger (bags, weight, moisture, rates)",
+                    title = strings.exportItemsCsv,
+                    subtitle = if (isHindi) "उपज-वार खरीद विवरण (बोरी, वज़न, नमी, दर)" else "Export item-wise procurement ledger (bags, weight, moisture, rates)",
                     testTag = "export_items_csv_btn",
                     enabled = !isBusy,
                     onClick = {
@@ -329,9 +414,13 @@ fun ExportScreen(
                             isBusy = true
                             runCatching { csvExportManager.exportLineItemsLedgerCsv() }
                                 .onSuccess { file ->
-                                    PdfPrintShareHelper.shareFile(context, file, "text/csv", "Share Items CSV")
+                                    PdfPrintShareHelper.shareFile(context, file, "text/csv", strings.exportItemsCsv)
                                 }
-                                .onFailure { snackbarHostState.showSnackbar(it.message ?: "Export failed") }
+                                .onFailure {
+                                    snackbarHostState.showSnackbar(
+                                        it.message ?: if (isHindi) "एक्सपोर्ट विफल रहा" else "Export failed"
+                                    )
+                                }
                             isBusy = false
                         }
                     }
@@ -341,8 +430,8 @@ fun ExportScreen(
                     icon = Icons.Filled.CardMembership,
                     iconBg = DashboardLightPurple,
                     iconTint = DashboardPurple,
-                    title = "Export Membership (CSV)",
-                    subtitle = "Export Member farmers & new ₹${prefs.membershipFeeInr.toInt()} enrollments",
+                    title = strings.exportMembershipCsv,
+                    subtitle = if (isHindi) "सदस्य किसान और नए ₹${prefs.membershipFeeInr.toInt()} नामांकन" else "Export Member farmers & new ₹${prefs.membershipFeeInr.toInt()} enrollments",
                     testTag = "export_membership_csv_btn",
                     enabled = !isBusy,
                     onClick = {
@@ -350,9 +439,13 @@ fun ExportScreen(
                             isBusy = true
                             runCatching { csvExportManager.exportMembershipCsv() }
                                 .onSuccess { file ->
-                                    PdfPrintShareHelper.shareFile(context, file, "text/csv", "Share Membership CSV")
+                                    PdfPrintShareHelper.shareFile(context, file, "text/csv", strings.exportMembershipCsv)
                                 }
-                                .onFailure { snackbarHostState.showSnackbar(it.message ?: "Export failed") }
+                                .onFailure {
+                                    snackbarHostState.showSnackbar(
+                                        it.message ?: if (isHindi) "एक्सपोर्ट विफल रहा" else "Export failed"
+                                    )
+                                }
                             isBusy = false
                         }
                     }
@@ -362,8 +455,8 @@ fun ExportScreen(
                     icon = Icons.Filled.TableChart,
                     iconBg = BhoomgaadiLightGreen,
                     iconTint = BhoomgaadiDarkGreen,
-                    title = "Export to Excel (Single File .xlsx)",
-                    subtitle = "All 4 tabs (Bills, Farmers, Items, Membership) in one Excel workbook",
+                    title = strings.exportCompleteExcel,
+                    subtitle = if (isHindi) "सभी 4 टैब (बिल, किसान, आइटम, सदस्यता) एक एक्सेल फ़ाइल में" else "All 4 tabs (Bills, Farmers, Items, Membership) in one Excel workbook",
                     testTag = "export_all_excel_btn",
                     enabled = !isBusy,
                     onClick = {
@@ -375,10 +468,14 @@ fun ExportScreen(
                                         context,
                                         file,
                                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                        "Share Bhoomgaadi Excel Workbook"
+                                        strings.exportCompleteExcel
                                     )
                                 }
-                                .onFailure { snackbarHostState.showSnackbar(it.message ?: "Excel export failed") }
+                                .onFailure {
+                                    snackbarHostState.showSnackbar(
+                                        it.message ?: if (isHindi) "एक्सेल एक्सपोर्ट विफल रहा" else "Excel export failed"
+                                    )
+                                }
                             isBusy = false
                         }
                     }
@@ -388,19 +485,19 @@ fun ExportScreen(
                     icon = Icons.Filled.CloudUpload,
                     iconBg = ProcurementLightOrange,
                     iconTint = ProcurementOrange,
-                    title = "Upload Pending PDFs to Drive",
-                    subtitle = "${summary.pendingUploads} locally saved bill PDFs awaiting Google Drive sync",
+                    title = strings.uploadPendingPdfs,
+                    subtitle = if (isHindi) "लंबित PDF: ${summary.pendingUploads}" else "Pending PDFs: ${summary.pendingUploads}",
                     testTag = "export_drive_upload_btn",
                     enabled = !isBusy,
                     onClick = {
                         if (!prefs.isDriveConfigured) {
                             scope.launch {
-                                snackbarHostState.showSnackbar("Configure Google Drive Web App URL & Secret Key in Settings first.")
+                                snackbarHostState.showSnackbar(strings.driveNotConfiguredMsg)
                             }
                         } else {
                             DriveUploadWorker.enqueue(context)
                             scope.launch {
-                                snackbarHostState.showSnackbar("Google Drive PDF sync queued in background.")
+                                snackbarHostState.showSnackbar(strings.syncQueued)
                             }
                         }
                     }
@@ -410,14 +507,14 @@ fun ExportScreen(
                     icon = Icons.Filled.Backup,
                     iconBg = BhoomgaadiLightGreen,
                     iconTint = BhoomgaadiDarkGreen,
-                    title = "1-Tap Backup Excel & DB to Drive",
-                    subtitle = "Upload complete 4-tab Excel (.xlsx) & SQLite backup (.db) directly to Drive",
+                    title = strings.backupExcelDbToDrive,
+                    subtitle = "Backups/${prefs.deviceCode}/Latest & Daily (.xlsx + .db)",
                     testTag = "export_drive_full_backup_btn",
                     enabled = !isBusy,
                     onClick = {
                         if (!prefs.isDriveConfigured) {
                             scope.launch {
-                                snackbarHostState.showSnackbar("Configure Google Drive Web App URL & Secret Key in Settings first.")
+                                snackbarHostState.showSnackbar(strings.driveNotConfiguredMsg)
                             }
                         } else {
                             scope.launch {
@@ -425,7 +522,10 @@ fun ExportScreen(
                                 val uploadRes = withContext(Dispatchers.IO) {
                                     runCatching {
                                         val drive = DriveService()
-                                        val folderPath = listOf("Backups", prefs.deviceCode, currentUser.username)
+                                        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                                        val latestPath = listOf("Backups", prefs.deviceCode, "Latest")
+                                        val dailyPath = listOf("Backups", prefs.deviceCode, "Daily")
+
                                         val xlsxFile = csvExportManager.exportAllInOneExcelXlsx()
                                         drive.uploadFile(
                                             webhookUrl = prefs.driveWebhookUrl,
@@ -433,7 +533,17 @@ fun ExportScreen(
                                             rootFolderId = prefs.driveRootFolderId,
                                             file = xlsxFile,
                                             mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                            subFolders = folderPath
+                                            subFolders = latestPath,
+                                            remoteFileNameOverride = "Bhoomgaadi_Latest_Report.xlsx"
+                                        ).getOrThrow()
+                                        drive.uploadFile(
+                                            webhookUrl = prefs.driveWebhookUrl,
+                                            secret = prefs.driveSyncSecret,
+                                            rootFolderId = prefs.driveRootFolderId,
+                                            file = xlsxFile,
+                                            mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                            subFolders = dailyPath,
+                                            remoteFileNameOverride = "Bhoomgaadi_Report_$today.xlsx"
                                         ).getOrThrow()
 
                                         val dbFile = backupManager.createLocalBackupFile().getOrThrow()
@@ -443,17 +553,32 @@ fun ExportScreen(
                                             rootFolderId = prefs.driveRootFolderId,
                                             file = dbFile,
                                             mimeType = "application/octet-stream",
-                                            subFolders = folderPath
+                                            subFolders = latestPath,
+                                            remoteFileNameOverride = "Bhoomgaadi_Latest_Backup.db"
+                                        ).getOrThrow()
+                                        drive.uploadFile(
+                                            webhookUrl = prefs.driveWebhookUrl,
+                                            secret = prefs.driveSyncSecret,
+                                            rootFolderId = prefs.driveRootFolderId,
+                                            file = dbFile,
+                                            mimeType = "application/octet-stream",
+                                            subFolders = dailyPath,
+                                            remoteFileNameOverride = "Bhoomgaadi_Backup_$today.db"
                                         ).getOrThrow()
                                     }
                                 }
                                 isBusy = false
                                 uploadRes.fold(
                                     onSuccess = {
-                                        snackbarHostState.showSnackbar("Excel workbook & SQLite database backed up to Google Drive!")
+                                        snackbarHostState.showSnackbar(
+                                            if (isHindi) "एक्सेल और SQLite डेटाबेस गूगल ड्राइव (Latest और Daily) में सेव हो गए!"
+                                            else "Excel workbook & SQLite database backed up to Google Drive (Latest & Daily)!"
+                                        )
                                     },
                                     onFailure = { err ->
-                                        snackbarHostState.showSnackbar(err.message ?: "Drive backup failed.")
+                                        snackbarHostState.showSnackbar(
+                                            err.message ?: if (isHindi) "ड्राइव बैकअप विफल रहा।" else "Drive backup failed."
+                                        )
                                     }
                                 )
                             }
@@ -462,16 +587,11 @@ fun ExportScreen(
                 )
 
                 // Offline SQLite Full Database Backup & Restore
-                SectionCard(title = "Offline SQLite Database Backup & Restore") {
-                    Text(
-                        text = "Save a complete copy of your offline SQLite database (.db) to device storage or restore from a previous backup.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                    Spacer(Modifier.height(10.dp))
+                SectionCard(title = strings.dbBackupSection) {
+                    Spacer(Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         FieldActionButton(
-                            text = "Save .db Backup",
+                            text = strings.saveDbBackup,
                             icon = Icons.Filled.SaveAlt,
                             color = BhoomgaadiDarkGreen,
                             enabled = !isBusy,
@@ -481,7 +601,7 @@ fun ExportScreen(
                         )
                         if (currentUser.role == UserRole.ADMIN) {
                             FieldActionButton(
-                                text = "Restore .db",
+                                text = strings.restoreDbBackup,
                                 icon = Icons.Filled.Restore,
                                 color = DangerLightRed,
                                 contentColor = DangerRed,
@@ -500,10 +620,14 @@ fun ExportScreen(
     if (showRestoreWarning) {
         AlertDialog(
             onDismissRequest = { showRestoreWarning = false },
-            title = { Text("Restore SQLite Backup?", color = DangerRed, fontWeight = FontWeight.Bold) },
-            text = {
-                Text("Restoring a backup replaces all current local farmers, bills, and user accounts with the selected .db file. Continue?")
+            title = {
+                Text(
+                    if (isHindi) "SQLite बैकअप रीस्टोर करें?" else "Restore SQLite Backup?",
+                    color = DangerRed,
+                    fontWeight = FontWeight.Bold
+                )
             },
+            text = { Text(strings.restoreDbWarning) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -512,11 +636,14 @@ fun ExportScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
                 ) {
-                    Text("Select Backup File", color = Color.White)
+                    Text(
+                        if (isHindi) "बैकअप फ़ाइल चुनें" else "Select Backup File",
+                        color = Color.White
+                    )
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showRestoreWarning = false }) { Text("Cancel") }
+                TextButton(onClick = { showRestoreWarning = false }) { Text(strings.cancel) }
             }
         )
     }

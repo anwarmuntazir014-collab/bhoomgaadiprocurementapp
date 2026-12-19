@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.entities.BillWithItems
+import com.example.domain.model.AppLanguage
 import com.example.domain.model.BillStatus
 import com.example.ui.components.*
 import com.example.ui.i18n.LocalAppStrings
@@ -47,11 +48,12 @@ fun ProcurementHistoryScreen(
     val searchState by viewModel.searchState.collectAsStateWithLifecycle()
     val bills by viewModel.filteredBills.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
+    val isHindi = strings.language == AppLanguage.HINDI
     var showSearchPanel by remember { mutableStateOf(false) }
 
     BhoomgaadiScaffold(
         title = strings.procurementHistory,
-        subtitle = "${searchState.quickRange.label} (${bills.size})",
+        subtitle = "${searchState.quickRange.labelFor(strings.language)} (${bills.size})",
         onBack = onBack,
         actions = {
             IconButton(
@@ -88,7 +90,7 @@ fun ProcurementHistoryScreen(
                                 FilterChip(
                                     selected = searchState.quickRange == range,
                                     onClick = { viewModel.updateSearch { it.copy(quickRange = range) } },
-                                    label = { Text(range.label) },
+                                    label = { Text(range.labelFor(strings.language)) },
                                     modifier = Modifier.testTag("history_range_${range.name.lowercase()}")
                                 )
                             }
@@ -103,7 +105,7 @@ fun ProcurementHistoryScreen(
                                 FilterChip(
                                     selected = searchState.statusFilter == st,
                                     onClick = { viewModel.updateSearch { it.copy(statusFilter = st) } },
-                                    label = { Text(st.label) }
+                                    label = { Text(st.labelFor(strings.language)) }
                                 )
                             }
                             Spacer(Modifier.weight(1f))
@@ -113,7 +115,13 @@ fun ProcurementHistoryScreen(
                             ) {
                                 Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(if (showSearchPanel) "Hide" else "Search")
+                                Text(
+                                    if (showSearchPanel) {
+                                        if (isHindi) "छिपाएं" else "Hide"
+                                    } else {
+                                        strings.search
+                                    }
+                                )
                             }
                         }
                     }
@@ -122,11 +130,11 @@ fun ProcurementHistoryScreen(
                 // Expandable Multi-Field Search Panel matching Layout 3 Screen 2
                 if (showSearchPanel) {
                     item {
-                        SectionCard(title = "Search & Filter") {
+                        SectionCard(title = if (isHindi) "खोज और फ़िल्टर" else "Search & Filter") {
                             OutlinedTextField(
                                 value = searchState.billNumberQuery,
                                 onValueChange = { v -> viewModel.updateSearch { it.copy(billNumberQuery = v) } },
-                                label = { Text("Search by Bill Number") },
+                                label = { Text(if (isHindi) "बिल नंबर से खोजें" else "Search by Bill Number") },
                                 leadingIcon = { Icon(Icons.Filled.Tag, contentDescription = null) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
@@ -140,7 +148,7 @@ fun ProcurementHistoryScreen(
                                 onValueChange = { v ->
                                     viewModel.updateSearch { it.copy(aadhaarQuery = v.filter { c -> c.isDigit() }.take(12)) }
                                 },
-                                label = { Text("Search by Farmer Aadhaar") },
+                                label = { Text(if (isHindi) "किसान आधार से खोजें" else "Search by Farmer Aadhaar") },
                                 leadingIcon = { Icon(Icons.Filled.CreditCard, contentDescription = null) },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
@@ -153,7 +161,7 @@ fun ProcurementHistoryScreen(
                             OutlinedTextField(
                                 value = searchState.farmerNameQuery,
                                 onValueChange = { v -> viewModel.updateSearch { it.copy(farmerNameQuery = v) } },
-                                label = { Text("Search by Farmer Name / Village") },
+                                label = { Text(if (isHindi) "किसान नाम / गाँव से खोजें" else "Search by Farmer Name / Village") },
                                 leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
@@ -188,8 +196,8 @@ fun ProcurementHistoryScreen(
                     item {
                         EmptyStateCard(
                             icon = Icons.AutoMirrored.Filled.ReceiptLong,
-                            title = "No Procurement Bills Found",
-                            description = "Create a new bill or adjust your search and date filters.",
+                            title = strings.noBillsFound,
+                            description = if (isHindi) "नया बिल बनाएं या अपनी खोज व तारीख फ़िल्टर बदलें।" else "Create a new bill or adjust your search and date filters.",
                             actionLabel = strings.createNewBill,
                             onAction = onCreateBill
                         )
@@ -204,11 +212,11 @@ fun ProcurementHistoryScreen(
                                 .padding(horizontal = 10.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Bill No.", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.7f))
-                            Text("Farmer", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.5f))
-                            Text("Date", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.0f))
-                            Text("Wt(kg)", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.9f))
-                            Text("Amt(₹)", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(1.2f))
+                            Text(strings.billNumber, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.7f))
+                            Text(if (isHindi) "किसान" else "Farmer", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.5f))
+                            Text(strings.dateLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.0f))
+                            Text(if (isHindi) "वज़न" else "Wt(kg)", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.9f))
+                            Text(if (isHindi) "राशि(₹)" else "Amt(₹)", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(1.2f))
                             Spacer(Modifier.width(18.dp))
                         }
                     }
@@ -231,6 +239,7 @@ private fun HistoryTableRow(
     onClick: () -> Unit
 ) {
     val h = bill.header
+    val strings = LocalAppStrings.current
     val isCancelled = h.billStatus == BillStatus.CANCELLED
     val shortDay = remember(h.billDateMillis) {
         SimpleDateFormat("dd MMM\nyyyy", Locale.US).format(Date(h.billDateMillis))
@@ -257,9 +266,14 @@ private fun HistoryTableRow(
                 textDecoration = if (isCancelled) TextDecoration.LineThrough else TextDecoration.None
             )
             if (isCancelled) {
-                Text("CANCELLED", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = DangerRed)
+                Text(
+                    h.billStatus.labelFor(strings.language).uppercase(),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DangerRed
+                )
             } else if (h.revisionNumber > 0) {
-                Text("Rev ${h.revisionNumber}", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = SecondaryBlue)
+                Text("${strings.revisionLabel} ${h.revisionNumber}", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = SecondaryBlue)
             }
         }
 

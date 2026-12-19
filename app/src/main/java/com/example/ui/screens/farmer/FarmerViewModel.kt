@@ -17,10 +17,15 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-enum class FarmerSearchMode(val label: String) {
-    AADHAAR("Aadhaar No."),
-    FARMER_CODE("Bhoomgaadi Code"),
-    FARMER_NAME("Farmer Name")
+import com.example.domain.model.AppLanguage
+
+enum class FarmerSearchMode(val label: String, val hindiLabel: String) {
+    AADHAAR("Aadhaar No.", "आधार नंबर"),
+    FARMER_CODE("Bhoomgaadi Code", "भूमगादी कोड"),
+    FARMER_NAME("Farmer Name", "किसान का नाम");
+
+    fun labelFor(language: AppLanguage): String =
+        if (language == AppLanguage.HINDI) hindiLabel else label
 }
 
 sealed interface AadhaarLookupState {
@@ -73,6 +78,12 @@ class FarmerViewModel(private val repository: ProcurementRepository) : ViewModel
     val farmers: StateFlow<List<FarmerEntity>> = _searchQuery
         .flatMapLatest { query -> repository.searchFarmers(query) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allFarmers: StateFlow<List<FarmerEntity>> = repository.observeAllFarmers()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val farmerCount: StateFlow<Int> = repository.observeFarmerCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     private val _formState = MutableStateFlow(FarmerFormUiState())
     val formState: StateFlow<FarmerFormUiState> = _formState.asStateFlow()
