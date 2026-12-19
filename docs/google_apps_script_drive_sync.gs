@@ -33,6 +33,17 @@ const ALLOWED_MIME_TYPES = [
 ];
 const MAX_DECODED_BYTES = 20 * 1024 * 1024; // 20 MB
 
+/**
+ * RUN THIS ONCE IN THE APPS SCRIPT EDITOR (select "setupSheet" -> click "Run"):
+ * Triggers Google's permission popup for Google Sheets and creates the
+ * "Bhoomgaadi_Authorized_Users" sheet right inside your Drive root folder.
+ */
+function setupSheet() {
+  const rootFolder = resolveRootFolder("");
+  const sheet = getOrCreateAuthSheet(rootFolder);
+  Logger.log("Ready! Sheet URL: " + sheet.getParent().getUrl());
+}
+
 function doPost(e) {
   try {
     if (!SYNC_SECRET || SYNC_SECRET === "CHANGE_TO_YOUR_SECRET_KEY" || SYNC_SECRET.length < 6) {
