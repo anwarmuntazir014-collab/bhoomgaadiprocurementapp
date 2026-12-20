@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/bhoomgaadi_icon_fg_1795197116085"
+        android:drawable="@drawable/bhoomgaadi_logo"
         android:gravity="center" />
 </layer-list>

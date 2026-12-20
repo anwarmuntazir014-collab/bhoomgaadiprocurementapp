@@ -417,12 +417,23 @@ fun formatDateTime(millis: Long): String =
 fun formatShortDate(millis: Long): String =
     SimpleDateFormat("dd-MM-yyyy", Locale.US).format(Date(millis))
 
-fun formatAadhaarSpaced(aadhaar: String): String {
+const val PENDING_AADHAAR_PREFIX = "PENDING-"
+
+fun isPendingAadhaar(aadhaar: String): Boolean {
+    val trimmed = aadhaar.trim()
+    return trimmed.isBlank() ||
+        trimmed.startsWith(PENDING_AADHAAR_PREFIX, ignoreCase = true) ||
+        trimmed.filter { it.isDigit() }.length != 12
+}
+
+fun formatAadhaarSpaced(aadhaar: String, pendingText: String = "Pending"): String {
+    if (isPendingAadhaar(aadhaar)) return pendingText
     val digits = aadhaar.filter { it.isDigit() }
     return digits.chunked(4).joinToString(" ")
 }
 
-fun maskAadhaar(aadhaar: String): String {
+fun maskAadhaar(aadhaar: String, pendingText: String = "Pending"): String {
+    if (isPendingAadhaar(aadhaar)) return pendingText
     val digits = aadhaar.filter { it.isDigit() }
-    return if (digits.length >= 4) "XXXX-XXXX-${digits.takeLast(4)}" else aadhaar
+    return "XXXX-XXXX-${digits.takeLast(4)}"
 }

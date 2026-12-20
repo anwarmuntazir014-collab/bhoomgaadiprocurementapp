@@ -397,9 +397,9 @@ private fun FindFarmerStep(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(farmer.farmerName, fontWeight = FontWeight.Bold)
                                 Text(
-                                    "${formatAadhaarSpaced(farmer.aadhaarNumber)} • ${farmer.village}, ${farmer.block}",
+                                    "${formatAadhaarSpaced(farmer.aadhaarNumber, if (isHindi) "आधार लंबित" else "Aadhaar Pending")} • ${farmer.village}, ${farmer.block}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
+                                    color = if (isPendingAadhaar(farmer.aadhaarNumber)) ProcurementOrange else TextSecondary
                                 )
                             }
                             StatusPill(
@@ -432,6 +432,8 @@ private fun VerifyFarmerStep(
     onBack: () -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val isHindi = strings.language == AppLanguage.HINDI
+    val pendingAadhaar = isPendingAadhaar(farmer.aadhaarNumber)
     var showDocsDialog by remember { mutableStateOf(false) }
 
     Surface(
@@ -450,9 +452,39 @@ private fun VerifyFarmerStep(
         }
     }
 
+    if (pendingAadhaar) {
+        Surface(
+            color = ProcurementLightOrange,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, ProcurementOrange.copy(alpha = 0.5f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Filled.WarningAmber, contentDescription = null, tint = ProcurementOrange)
+                Text(
+                    text = if (isHindi) {
+                        "इस किसान का आधार नंबर लंबित है। यदि किसान लाया हो तो नीचे से अभी अपडेट करें, या बिलिंग जारी रखें।"
+                    } else {
+                        "Aadhaar number is pending for this farmer. Update it now if available, or continue billing."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = ProcurementOrange
+                )
+            }
+        }
+    }
+
     KeyValueTable(
         rows = listOf(
-            strings.aadhaar12Digit to formatAadhaarSpaced(farmer.aadhaarNumber),
+            strings.aadhaar12Digit to formatAadhaarSpaced(
+                farmer.aadhaarNumber,
+                if (isHindi) "आधार लंबित" else "Aadhaar Pending"
+            ),
             strings.farmerNameLabel to farmer.farmerName,
             strings.fatherHusbandName to farmer.fatherOrHusbandName,
             strings.block to farmer.block,
@@ -468,10 +500,13 @@ private fun VerifyFarmerStep(
     )
 
     FieldActionButton(
-        text = strings.updateDetails,
+        text = if (pendingAadhaar) {
+            if (isHindi) "आधार / विवरण अपडेट करें" else "Update Aadhaar / Details"
+        } else strings.updateDetails,
         icon = Icons.Filled.Edit,
-        color = SecondaryLightBlue,
-        contentColor = SecondaryBlue,
+        color = if (pendingAadhaar) ProcurementLightOrange else SecondaryLightBlue,
+        contentColor = if (pendingAadhaar) ProcurementOrange else SecondaryBlue,
+        testTag = "bill_verify_update_farmer_btn",
         modifier = Modifier.fillMaxWidth(),
         onClick = onEditFarmer
     )
@@ -592,7 +627,7 @@ private fun BillInfoStep(
             Column(modifier = Modifier.padding(12.dp)) {
                 Text("${if (isHindi) "किसान" else "Farmer"}: ${farmer.farmerName}", fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen)
                 Text(
-                    "${if (isHindi) "आधार" else "Aadhaar"}: ${formatAadhaarSpaced(farmer.aadhaarNumber)} • ${farmer.village}, ${farmer.block}" +
+                    "${if (isHindi) "आधार" else "Aadhaar"}: ${formatAadhaarSpaced(farmer.aadhaarNumber, if (isHindi) "लंबित" else "Pending")} • ${farmer.village}, ${farmer.block}" +
                         if (farmer.bmgdMemberCode.isNotBlank()) " • ${farmer.bmgdMemberCode}" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
@@ -623,12 +658,29 @@ private fun BillInfoStep(
         Spacer(Modifier.height(12.dp))
         SimpleDropdown(
             label = "${strings.locationLabel} *",
-            selectedText = selectedLocation?.locationName ?: if (isHindi) "स्थान चुनें" else "Select Location",
+            selectedText = selectedLocation?.locationName ?: if (locations.isEmpty()) {
+                if (isHindi) "पहले सेटिंग्स में स्थान जोड़ें" else "Add Locations in Settings first"
+            } else {
+                if (isHindi) "स्थान चुनें" else "Select Location"
+            },
             items = locations,
             itemLabel = { it.locationName },
             onSelected = onSelectLocation,
+            enabled = locations.isNotEmpty(),
             testTag = "bill_location_dropdown"
         )
+        if (locations.isEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (isHindi) {
+                    "अभी कोई खरीद स्थान जोड़ा नहीं गया है। एडमिन सेटिंग्स में स्थान और अस्थायी गोदाम जोड़ सकते हैं।"
+                } else {
+                    "No procurement locations added yet. Admin can add Locations & Temporary Godowns in Settings."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = ProcurementOrange
+            )
+        }
 
         Spacer(Modifier.height(12.dp))
         SimpleDropdown(
@@ -636,13 +688,15 @@ private fun BillInfoStep(
             selectedText = selectedGodown?.godownName
                 ?: if (selectedLocation == null) {
                     if (isHindi) "पहले स्थान चुनें" else "Select Location first"
+                } else if (godowns.isEmpty()) {
+                    if (isHindi) "इस स्थान के लिए गोदाम जोड़ें" else "Add a Godown in Settings"
                 } else {
                     if (isHindi) "अस्थायी गोदाम चुनें" else "Select Temporary Godown"
                 },
             items = godowns,
             itemLabel = { it.godownName },
             onSelected = onSelectGodown,
-            enabled = selectedLocation != null,
+            enabled = selectedLocation != null && godowns.isNotEmpty(),
             testTag = "bill_godown_dropdown"
         )
 
@@ -762,7 +816,7 @@ private fun AddItemStep(
             Column(modifier = Modifier.padding(12.dp)) {
                 Text("${if (isHindi) "किसान" else "Farmer"}: ${farmer.farmerName}", fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen)
                 Text(
-                    "${if (isHindi) "आधार" else "Aadhaar"}: ${formatAadhaarSpaced(farmer.aadhaarNumber)}  |  ${strings.village}: ${farmer.village}",
+                    "${if (isHindi) "आधार" else "Aadhaar"}: ${formatAadhaarSpaced(farmer.aadhaarNumber, if (isHindi) "लंबित" else "Pending")}  |  ${strings.village}: ${farmer.village}",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -778,15 +832,32 @@ private fun AddItemStep(
     SectionCard {
         SimpleDropdown(
             label = "${strings.productLabel} *",
-            selectedText = selectedProduct?.stockItemName ?: if (isHindi) "उपज चुनें" else "Select Product",
+            selectedText = selectedProduct?.stockItemName ?: if (products.isEmpty()) {
+                if (isHindi) "पहले सेटिंग्स में उपज जोड़ें" else "Add Items & Rates in Settings first"
+            } else {
+                if (isHindi) "उपज चुनें" else "Select Product"
+            },
             items = products,
             itemLabel = { "${it.stockItemName} (₹${formatQty(it.ratePerKg)}/kg)" },
             onSelected = { prod ->
                 selectedProduct = prod
                 rateText = String.format(java.util.Locale.US, "%.2f", prod.ratePerKg)
             },
+            enabled = products.isNotEmpty(),
             testTag = "bill_item_product_dropdown"
         )
+        if (products.isEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (isHindi) {
+                    "अभी कोई उपज या दर जोड़ी नहीं गई है। एडमिन सेटिंग्स में अपनी उपज और दर जोड़ सकते हैं।"
+                } else {
+                    "No items or rates added yet. Admin can add your own Items & Rates in Settings."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = ProcurementOrange
+            )
+        }
 
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(
@@ -938,7 +1009,7 @@ private fun ItemsListStep(
             Column(modifier = Modifier.padding(12.dp)) {
                 Text("${if (isHindi) "किसान" else "Farmer"}: ${farmer.farmerName}", fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen)
                 Text(
-                    "${if (isHindi) "आधार" else "Aadhaar"}: ${formatAadhaarSpaced(farmer.aadhaarNumber)}  |  ${strings.village}: ${farmer.village}",
+                    "${if (isHindi) "आधार" else "Aadhaar"}: ${formatAadhaarSpaced(farmer.aadhaarNumber, if (isHindi) "लंबित" else "Pending")}  |  ${strings.village}: ${farmer.village}",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -1077,7 +1148,10 @@ private fun MembershipStep(
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("${if (isHindi) "किसान" else "Farmer"}: ${farmer?.farmerName.orEmpty()}", fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen)
-            Text("${if (isHindi) "आधार" else "Aadhaar"}: ${formatAadhaarSpaced(farmer?.aadhaarNumber.orEmpty())}", style = MaterialTheme.typography.bodySmall)
+            Text(
+                "${if (isHindi) "आधार" else "Aadhaar"}: ${formatAadhaarSpaced(farmer?.aadhaarNumber.orEmpty(), if (isHindi) "लंबित" else "Pending")}",
+                style = MaterialTheme.typography.bodySmall
+            )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("${strings.membershipStatusLabel}:", style = MaterialTheme.typography.bodySmall)
                 StatusPill(
@@ -1207,7 +1281,10 @@ private fun BillSummaryStep(
             rows = listOf(
                 strings.billNumber to billNoPreview,
                 strings.dateLabel to formatShortDate(draft.procurementDateMillis),
-                strings.aadhaar12Digit to formatAadhaarSpaced(farmer?.aadhaarNumber.orEmpty()),
+                strings.aadhaar12Digit to formatAadhaarSpaced(
+                    farmer?.aadhaarNumber.orEmpty(),
+                    if (isHindi) "आधार लंबित" else "Aadhaar Pending"
+                ),
                 strings.farmerNameLabel to farmer?.farmerName.orEmpty(),
                 strings.fatherHusbandName to farmer?.fatherOrHusbandName.orEmpty(),
                 "${strings.village} / ${strings.block}" to "${farmer?.village.orEmpty()}, ${farmer?.block.orEmpty()}",
@@ -1365,7 +1442,10 @@ private fun BillCreatedSuccessStep(
                 strings.billNumber to h.billNumber,
                 strings.dateLabel to formatShortDate(h.billDateMillis),
                 strings.farmerNameLabel to h.farmerNameSnapshot,
-                strings.aadhaar12Digit to formatAadhaarSpaced(h.farmerAadhaarSnapshot),
+                strings.aadhaar12Digit to formatAadhaarSpaced(
+                    h.farmerAadhaarSnapshot,
+                    if (strings.language == AppLanguage.HINDI) "आधार लंबित" else "Aadhaar Pending"
+                ),
                 strings.totalWeightKg to formatQty(h.totalQuantityKg),
                 strings.totalPayable to formatCurrency(h.totalAmountInr)
             )

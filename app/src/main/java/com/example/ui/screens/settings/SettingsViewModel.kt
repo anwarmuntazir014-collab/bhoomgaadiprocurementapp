@@ -90,6 +90,10 @@ class SettingsViewModel(private val repository: ProcurementRepository) : ViewMod
         }
     }
 
+    fun deleteProduct(productId: String) {
+        viewModelScope.launch { repository.deleteProduct(productId) }
+    }
+
     fun addLocation(locationName: String) {
         if (locationName.isBlank()) return
         viewModelScope.launch {
@@ -136,6 +140,26 @@ class SettingsViewModel(private val repository: ProcurementRepository) : ViewMod
     fun addVillage(clusterId: String, name: String) {
         if (clusterId.isBlank() || name.isBlank()) return
         viewModelScope.launch { repository.addVillage(clusterId, name) }
+    }
+
+    fun deleteLocation(locationId: String) {
+        viewModelScope.launch { repository.deleteLocation(locationId) }
+    }
+
+    fun deleteGodown(godownId: String) {
+        viewModelScope.launch { repository.deleteGodown(godownId) }
+    }
+
+    fun deleteBlock(blockId: String) {
+        viewModelScope.launch { repository.deleteBlock(blockId) }
+    }
+
+    fun deleteCluster(clusterId: String) {
+        viewModelScope.launch { repository.deleteCluster(clusterId) }
+    }
+
+    fun deleteVillage(villageId: String) {
+        viewModelScope.launch { repository.deleteVillage(villageId) }
     }
 
     class Factory(private val repository: ProcurementRepository) : ViewModelProvider.Factory {

@@ -24,6 +24,9 @@ interface GeoDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertBlocks(blocks: List<BlockEntity>)
 
+    @Query("DELETE FROM Blocks WHERE blockId = :blockId")
+    suspend fun deleteBlock(blockId: String)
+
     // Clusters
     @Query("SELECT * FROM Clusters ORDER BY clusterName ASC")
     fun observeAllClusters(): Flow<List<ClusterEntity>>
@@ -40,6 +43,9 @@ interface GeoDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertClusters(clusters: List<ClusterEntity>)
 
+    @Query("DELETE FROM Clusters WHERE clusterId = :clusterId")
+    suspend fun deleteCluster(clusterId: String)
+
     // Villages
     @Query("SELECT * FROM Villages ORDER BY villageName ASC")
     fun observeAllVillages(): Flow<List<VillageEntity>>
@@ -55,4 +61,7 @@ interface GeoDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertVillages(villages: List<VillageEntity>)
+
+    @Query("DELETE FROM Villages WHERE villageId = :villageId")
+    suspend fun deleteVillage(villageId: String)
 }

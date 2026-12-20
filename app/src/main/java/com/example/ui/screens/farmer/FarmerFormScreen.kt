@@ -219,8 +219,18 @@ fun FarmerFormScreen(
                                 onValueChange = { v ->
                                     viewModel.updateForm { it.copy(aadhaarNumber = v.filter { c -> c.isDigit() }.take(12)) }
                                 },
-                                label = { Text("${strings.aadhaar12Digit} *") },
-                                supportingText = { Text(if (isHindi) "${state.aadhaarNumber.length}/12 अंक" else "${state.aadhaarNumber.length}/12 digits") },
+                                label = { Text("${strings.aadhaar12Digit} (${strings.optional})") },
+                                supportingText = {
+                                    Text(
+                                        if (state.aadhaarNumber.isEmpty()) {
+                                            if (isHindi) "लंबित हो तो खाली छोड़ें — उपलब्ध होने पर 12 अंक दर्ज करें"
+                                            else "Leave blank if pending — enter 12 digits when available"
+                                        } else {
+                                            if (isHindi) "${state.aadhaarNumber.length}/12 अंक"
+                                            else "${state.aadhaarNumber.length}/12 digits"
+                                        }
+                                    )
+                                },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
@@ -262,12 +272,31 @@ fun FarmerFormScreen(
 
                             SimpleDropdown(
                                 label = "1. ${strings.block} *",
-                                selectedText = state.block.ifBlank { if (isHindi) "ब्लॉक चुनें" else "Select Block" },
+                                selectedText = state.block.ifBlank {
+                                    if (blocks.isEmpty()) {
+                                        if (isHindi) "पहले सेटिंग्स में ब्लॉक जोड़ें" else "Add Blocks in Settings first"
+                                    } else {
+                                        if (isHindi) "ब्लॉक चुनें" else "Select Block"
+                                    }
+                                },
                                 items = blocks,
                                 itemLabel = { it.blockName },
                                 onSelected = viewModel::onSelectBlock,
+                                enabled = blocks.isNotEmpty(),
                                 testTag = "farmer_block_dropdown"
                             )
+                            if (blocks.isEmpty()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = if (isHindi) {
+                                        "अभी कोई ब्लॉक/क्लस्टर/गाँव जोड़ा नहीं गया है। सेटिंग्स → मास्टर डेटा में जोड़ें या एक्सेल फ़ाइल इम्पोर्ट करें।"
+                                    } else {
+                                        "No blocks/clusters/villages added yet. Add them in Settings → Master Data or import your Excel sheet."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ProcurementOrange
+                                )
+                            }
                             Spacer(Modifier.height(10.dp))
 
                             SimpleDropdown(
@@ -537,7 +566,10 @@ fun FarmerFormScreen(
                             }
                             KeyValueTable(
                                 rows = listOf(
-                                    strings.aadhaar12Digit to formatAadhaarSpaced(saved.aadhaarNumber),
+                                    strings.aadhaar12Digit to formatAadhaarSpaced(
+                                        saved.aadhaarNumber,
+                                        if (isHindi) "आधार लंबित" else "Aadhaar Pending"
+                                    ),
                                     strings.farmerNameLabel to saved.farmerName,
                                     strings.fatherHusbandName to saved.fatherOrHusbandName,
                                     strings.block to saved.block,

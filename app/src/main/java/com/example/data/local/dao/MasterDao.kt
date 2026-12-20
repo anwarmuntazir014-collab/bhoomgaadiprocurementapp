@@ -29,6 +29,9 @@ interface MasterDao {
     @Update
     suspend fun updateProduct(product: ProductEntity)
 
+    @Query("DELETE FROM Products WHERE productId = :productId")
+    suspend fun deleteProduct(productId: String)
+
     // Locations
     @Query("SELECT * FROM ProcurementLocations ORDER BY locationName ASC")
     fun observeAllLocations(): Flow<List<LocationEntity>>
@@ -41,6 +44,9 @@ interface MasterDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertLocations(locations: List<LocationEntity>)
+
+    @Query("DELETE FROM ProcurementLocations WHERE locationId = :locationId")
+    suspend fun deleteLocation(locationId: String)
 
     // Godowns
     @Query("SELECT * FROM TemporaryGodowns ORDER BY godownName ASC")
@@ -57,4 +63,7 @@ interface MasterDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertGodowns(godowns: List<GodownEntity>)
+
+    @Query("DELETE FROM TemporaryGodowns WHERE godownId = :godownId")
+    suspend fun deleteGodown(godownId: String)
 }

@@ -1,6 +1,7 @@
 package com.example.ui.screens.billing
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -19,13 +20,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.domain.model.BillStatus
+import com.example.pdf.BhoomgaadiCompanyInfo
 import com.example.pdf.PdfPrintShareHelper
 import com.example.ui.components.*
 import com.example.ui.i18n.LocalAppStrings
@@ -175,19 +180,80 @@ fun ReceiptPreviewScreen(
                     Column(modifier = Modifier.padding(14.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.End
                         ) {
-                            Spacer(Modifier.width(48.dp))
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(strings.brandName.uppercase(), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = BhoomgaadiDarkGreen)
-                                Text(strings.brandSubtitle.uppercase(), fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
                             Text(
                                 text = if (h.revisionNumber > 0) "${strings.revisionLabel} ${h.revisionNumber}" else strings.farmerCopy,
-                                fontSize = 11.sp,
-                                color = TextSecondary
+                                fontSize = 10.5.sp,
+                                color = TextSecondary,
+                                fontWeight = FontWeight.Medium
                             )
                         }
+                        Spacer(Modifier.height(2.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.bhoomgaadi_logo),
+                                contentDescription = BhoomgaadiCompanyInfo.FULL_NAME_HI,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(64.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(1.5.dp)
+                            ) {
+                                Text(
+                                    text = BhoomgaadiCompanyInfo.FULL_NAME_HI,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 13.5.sp,
+                                    color = BhoomgaadiDarkGreen,
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 17.sp
+                                )
+                                Text(
+                                    text = BhoomgaadiCompanyInfo.CIN_GST_LINE,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 9.5.sp,
+                                    color = TextPrimary,
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 13.sp
+                                )
+                                Text(
+                                    text = BhoomgaadiCompanyInfo.REGD_OFFICE_HI,
+                                    fontSize = 9.sp,
+                                    color = TextSecondary,
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 12.5.sp
+                                )
+                                Text(
+                                    text = BhoomgaadiCompanyInfo.CURRENT_ADDRESS_HI,
+                                    fontSize = 9.sp,
+                                    color = TextSecondary,
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 12.5.sp
+                                )
+                                Text(
+                                    text = BhoomgaadiCompanyInfo.CONTACT_HI,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.5.sp,
+                                    color = BhoomgaadiDarkGreen,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "किसान खरीद रसीद  /  FARMER PROCUREMENT RECEIPT",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.5.sp,
+                            color = TextPrimary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
 
                         if (h.billStatus == BillStatus.CANCELLED) {
                             Spacer(Modifier.height(6.dp))

@@ -42,7 +42,6 @@ fun HomeScreen(
     farmerCount: Int = 0,
     onToggleLanguage: () -> Unit,
     onSearchFarmer: () -> Unit,
-    onOpenFarmerDirectory: () -> Unit,
     onAddFarmer: () -> Unit,
     onOpenDashboard: () -> Unit,
     onOpenHistory: () -> Unit,
@@ -74,18 +73,20 @@ fun HomeScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(CircleShape)
-                        .background(BhoomgaadiDarkGreen),
-                    contentAlignment = Alignment.Center
+                Surface(
+                    modifier = Modifier.size(76.dp),
+                    shape = CircleShape,
+                    color = Color.White,
+                    border = BorderStroke(1.5.dp, BhoomgaadiGreen.copy(alpha = 0.35f)),
+                    shadowElevation = 2.dp
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.bhoomgaadi_icon_fg_1795197116085),
+                        painter = painterResource(id = R.drawable.bhoomgaadi_logo),
                         contentDescription = strings.brandName,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(4.dp)
                     )
                 }
 
@@ -116,22 +117,13 @@ fun HomeScreen(
                 Spacer(Modifier.height(4.dp))
 
                 HomeMenuButton(
-                    text = strings.searchFarmer,
-                    icon = Icons.Filled.Search,
-                    containerColor = BhoomgaadiGreen,
-                    contentColor = Color.White,
-                    testTag = "home_btn_search_farmer",
-                    onClick = onSearchFarmer
-                )
-
-                HomeMenuButton(
                     text = strings.farmerDirectory,
                     icon = Icons.Filled.Groups,
                     containerColor = BhoomgaadiDarkGreen,
                     contentColor = Color.White,
                     badgeText = if (farmerCount > 0) farmerCount.toString() else null,
-                    testTag = "home_btn_farmer_directory",
-                    onClick = onOpenFarmerDirectory
+                    testTag = "home_btn_search_farmer",
+                    onClick = onSearchFarmer
                 )
 
                 HomeMenuButton(

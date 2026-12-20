@@ -8,6 +8,7 @@ import com.example.data.repository.ProcurementRepository
 import com.example.domain.model.BillDraft
 import com.example.domain.model.BillDraftLineItem
 import com.example.domain.model.MembershipStatus
+import com.example.ui.components.isPendingAadhaar
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -150,7 +151,7 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
                 state.copy(
                     step = BillWizardStep.BILL_INFO,
                     startedWithPreselectedFarmer = true,
-                    aadhaarInput = farmer.aadhaarNumber,
+                    aadhaarInput = if (isPendingAadhaar(farmer.aadhaarNumber)) "" else farmer.aadhaarNumber,
                     farmerNotFoundAadhaar = null,
                     draft = state.draft.copy(
                         selectedFarmer = farmer,
@@ -195,7 +196,7 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
         _uiState.update {
             it.copy(
                 step = BillWizardStep.VERIFY_FARMER,
-                aadhaarInput = farmer.aadhaarNumber,
+                aadhaarInput = if (isPendingAadhaar(farmer.aadhaarNumber)) "" else farmer.aadhaarNumber,
                 farmerNotFoundAadhaar = null,
                 draft = it.draft.copy(selectedFarmer = farmer),
                 errorMessage = null

@@ -712,6 +712,8 @@ private fun MasterDataTab(
     val strings = LocalAppStrings.current
     val language = strings.language
 
+    val isHindi = language == AppLanguage.HINDI
+
     var prodName by remember { mutableStateOf("") }
     var prodRate by remember { mutableStateOf("") }
     SectionCard(title = "${strings.addProductTitle} (${products.size})") {
@@ -739,6 +741,7 @@ private fun MasterDataTab(
             text = strings.add,
             icon = Icons.Filled.Add,
             color = BhoomgaadiDarkGreen,
+            enabled = prodName.isNotBlank() && (prodRate.toDoubleOrNull() ?: 0.0) > 0.0,
             modifier = Modifier.fillMaxWidth(),
             onClick = {
                 val r = prodRate.toDoubleOrNull() ?: 0.0
@@ -751,22 +754,41 @@ private fun MasterDataTab(
             }
         )
         Spacer(Modifier.height(8.dp))
-        products.forEach { p ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(p.stockItemName, fontWeight = FontWeight.SemiBold)
-                    Text("₹${formatQty(p.ratePerKg)}/kg • ${p.status.labelFor(language)}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        if (products.isEmpty()) {
+            Text(
+                if (isHindi) "अभी कोई उपज या दर जोड़ी नहीं गई है। ऊपर से अपनी उपज और दर जोड़ें।"
+                else "No items or rates added yet. Add your own items and rates above.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+        } else {
+            products.forEach { p ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(p.stockItemName, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "₹${formatQty(p.ratePerKg)}/kg • ${p.status.labelFor(language)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                    Switch(
+                        checked = p.status == RecordStatus.ACTIVE,
+                        onCheckedChange = { viewModel.toggleProductStatus(p) }
+                    )
+                    IconButton(onClick = {
+                        viewModel.deleteProduct(p.productId)
+                        onMessage("${strings.delete} ✓")
+                    }) {
+                        Icon(Icons.Filled.Delete, contentDescription = strings.delete, tint = DangerRed)
+                    }
                 }
-                Switch(
-                    checked = p.status == RecordStatus.ACTIVE,
-                    onCheckedChange = { viewModel.toggleProductStatus(p) }
-                )
             }
         }
     }
@@ -792,16 +814,20 @@ private fun MasterDataTab(
                         onMessage("${strings.save} ✓")
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = SecondaryBlue)
+                enabled = locName.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = SecondaryBlue),
+                modifier = Modifier.heightIn(min = 48.dp)
             ) { Text(strings.add) }
         }
         Spacer(Modifier.height(10.dp))
         SimpleDropdown(
             label = strings.locationLabel,
-            selectedText = locations.find { it.locationId == selectedLocId }?.locationName ?: strings.locationLabel,
+            selectedText = locations.find { it.locationId == selectedLocId }?.locationName
+                ?: if (isHindi) "पहले स्थान जोड़ें" else "Add a Location first",
             items = locations,
             itemLabel = { it.locationName },
-            onSelected = { selectedLocId = it.locationId }
+            onSelected = { selectedLocId = it.locationId },
+            enabled = locations.isNotEmpty()
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -821,8 +847,54 @@ private fun MasterDataTab(
                         onMessage("${strings.save} ✓")
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = BhoomgaadiDarkGreen)
+                enabled = selectedLocId.isNotBlank() && gdwName.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = BhoomgaadiDarkGreen),
+                modifier = Modifier.heightIn(min = 48.dp)
             ) { Text(strings.add) }
+        }
+        Spacer(Modifier.height(10.dp))
+        if (locations.isEmpty()) {
+            Text(
+                if (isHindi) "अभी कोई खरीद स्थान या अस्थायी गोदाम जोड़ा नहीं गया है।"
+                else "No procurement locations or temporary godowns added yet.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+        } else {
+            locations.forEach { loc ->
+                val locGodowns = godowns.filter { it.locationId == loc.locationId }
+                HorizontalDivider(color = BorderGray.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(loc.locationName, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    IconButton(onClick = {
+                        viewModel.deleteLocation(loc.locationId)
+                        onMessage("${strings.delete} ✓")
+                    }) {
+                        Icon(Icons.Filled.Delete, contentDescription = strings.delete, tint = DangerRed)
+                    }
+                }
+                locGodowns.forEach { g ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("• ${g.godownName}", style = MaterialTheme.typography.bodySmall, color = TextSecondary, modifier = Modifier.weight(1f))
+                        IconButton(onClick = {
+                            viewModel.deleteGodown(g.godownId)
+                            onMessage("${strings.delete} ✓")
+                        }) {
+                            Icon(Icons.Filled.Delete, contentDescription = strings.delete, tint = DangerRed, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -858,17 +930,21 @@ private fun MasterDataTab(
                         onMessage("${strings.save} ✓")
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = BhoomgaadiDarkGreen)
+                enabled = newBlockName.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = BhoomgaadiDarkGreen),
+                modifier = Modifier.heightIn(min = 48.dp)
             ) { Text(strings.add) }
         }
 
         Spacer(Modifier.height(10.dp))
         SimpleDropdown(
             label = strings.block,
-            selectedText = blocks.find { it.blockId == selectedBlockId }?.blockName ?: strings.block,
+            selectedText = blocks.find { it.blockId == selectedBlockId }?.blockName
+                ?: if (isHindi) "पहले ब्लॉक जोड़ें" else "Add a Block first",
             items = blocks,
             itemLabel = { it.blockName },
-            onSelected = { selectedBlockId = it.blockId }
+            onSelected = { selectedBlockId = it.blockId },
+            enabled = blocks.isNotEmpty()
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -888,14 +964,17 @@ private fun MasterDataTab(
                         onMessage("${strings.save} ✓")
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = SecondaryBlue)
+                enabled = selectedBlockId.isNotBlank() && newClusterName.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = SecondaryBlue),
+                modifier = Modifier.heightIn(min = 48.dp)
             ) { Text(strings.add) }
         }
 
         Spacer(Modifier.height(10.dp))
         SimpleDropdown(
             label = strings.cluster,
-            selectedText = blockClusters.find { it.clusterId == selectedClusterId }?.clusterName ?: strings.cluster,
+            selectedText = blockClusters.find { it.clusterId == selectedClusterId }?.clusterName
+                ?: if (isHindi) "पहले क्लस्टर जोड़ें" else "Add a Cluster first",
             items = blockClusters,
             itemLabel = { it.clusterName },
             onSelected = { selectedClusterId = it.clusterId },
@@ -919,8 +998,73 @@ private fun MasterDataTab(
                         onMessage("${strings.save} ✓")
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = ProcurementAmber)
+                enabled = selectedClusterId.isNotBlank() && newVillageName.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = ProcurementAmber),
+                modifier = Modifier.heightIn(min = 48.dp)
             ) { Text(strings.add) }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        if (blocks.isEmpty()) {
+            Text(
+                if (isHindi) "अभी कोई ब्लॉक, क्लस्टर या गाँव जोड़ा नहीं गया है। ऊपर से जोड़ें या किसान एक्सेल फ़ाइल इम्पोर्ट करें।"
+                else "No blocks, clusters, or villages added yet. Add them above or import your Farmer Excel sheet.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+        } else {
+            blocks.forEach { blk ->
+                val bClusters = clusters.filter { it.blockId == blk.blockId }
+                HorizontalDivider(color = BorderGray.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(blk.blockName, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    IconButton(onClick = {
+                        viewModel.deleteBlock(blk.blockId)
+                        onMessage("${strings.delete} ✓")
+                    }) {
+                        Icon(Icons.Filled.Delete, contentDescription = strings.delete, tint = DangerRed)
+                    }
+                }
+                bClusters.forEach { cls ->
+                    val cVillages = villages.filter { it.clusterId == cls.clusterId }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("↳ ${cls.clusterName} (${cVillages.size})", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        IconButton(onClick = {
+                            viewModel.deleteCluster(cls.clusterId)
+                            onMessage("${strings.delete} ✓")
+                        }) {
+                            Icon(Icons.Filled.Delete, contentDescription = strings.delete, tint = DangerRed, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    cVillages.forEach { vil ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 28.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("• ${vil.villageName}", style = MaterialTheme.typography.bodySmall, color = TextSecondary, modifier = Modifier.weight(1f))
+                            IconButton(onClick = {
+                                viewModel.deleteVillage(vil.villageId)
+                                onMessage("${strings.delete} ✓")
+                            }) {
+                                Icon(Icons.Filled.Delete, contentDescription = strings.delete, tint = DangerRed, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

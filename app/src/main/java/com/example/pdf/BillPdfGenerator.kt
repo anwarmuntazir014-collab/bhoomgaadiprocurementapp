@@ -2,14 +2,20 @@ package com.example.pdf
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import com.example.R
 import com.example.data.local.entities.BillWithItems
 import com.example.domain.model.BillStatus
 import java.io.File
@@ -18,6 +24,17 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.floor
+import kotlin.math.max
+
+object BhoomgaadiCompanyInfo {
+    const val FULL_NAME_HI = "भूम्गादी जैविक कृषक उत्पादक कंपनी मर्यादित"
+    const val CIN = "U01100CT2016PTC007498"
+    const val GST = "22AAGCB9334B1Z4"
+    const val CIN_GST_LINE = "CIN: $CIN  |  GST: $GST"
+    const val REGD_OFFICE_HI = "Regd.Off – पुराना जनपद भवन, पेट्रोल पम्प के बाजु में, बचेली रोड दंतेवाड़ा (छ.ग)"
+    const val CURRENT_ADDRESS_HI = "वर्तमान पता – रिपा जोडियाबाड़म, केंद्रीय विद्यालय के पास, बिंजाम रोड दंतेवाड़ा (छ.ग)"
+    const val CONTACT_HI = "संपर्क हेतु :- मो- 9406489449"
+}
 
 data class GeneratedPdfResult(
     val internalFile: File,
@@ -41,7 +58,7 @@ object BillPdfGenerator {
         val document = PdfDocument()
         val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
         val page = document.startPage(pageInfo)
-        drawPhysicalVoucher(page.canvas, bill)
+        drawPhysicalVoucher(context, page.canvas, bill)
         document.finishPage(page)
 
         FileOutputStream(internalFile).use { fos ->
@@ -100,7 +117,7 @@ object BillPdfGenerator {
         }
     }
 
-    private fun drawPhysicalVoucher(canvas: Canvas, bill: BillWithItems) {
+    private fun drawPhysicalVoucher(context: Context, canvas: Canvas, bill: BillWithItems) {
         val h = bill.header
         val rightEdge = PAGE_WIDTH - MARGIN
         var y = MARGIN
@@ -159,12 +176,94 @@ object BillPdfGenerator {
         // Outer receipt frame matching Layout 2/3 physical bill
         canvas.drawRect(MARGIN - 8f, MARGIN - 8f, rightEdge + 8f, PAGE_HEIGHT - MARGIN + 8f, borderPaint)
 
-        // Top copy label + centered title
+        // Top copy label + official Bhoomgaadi logo + Hindi company details
         val copyLabel = if (h.revisionNumber > 0) "Farmer Copy (Rev ${h.revisionNumber})" else "Farmer Copy"
-        canvas.drawText(copyLabel, rightEdge - 4f, y + 10f, copyTagPaint)
-        canvas.drawText("BHOOMGAADI", PAGE_WIDTH / 2f, y + 22f, headerTitlePaint)
-        canvas.drawText("FARMER PROCUREMENT RECEIPT", PAGE_WIDTH / 2f, y + 38f, headerSubPaint)
-        y += 48f
+        canvas.drawText(copyLabel, rightEdge - 4f, y + 8f, copyTagPaint)
+
+        val logoSize = 68f
+        val logoTop = y + 10f
+        val logoLeft = MARGIN + 2f
+        runCatching {
+            BitmapFactory.decodeResource(context.resources, R.drawable.bhoomgaadi_logo)
+        }.getOrNull()?.let { bmp ->
+            val dest = RectF(logoLeft, logoTop, logoLeft + logoSize, logoTop + logoSize)
+            val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(bmp, null, dest, bmpPaint)
+            bmp.recycle()
+        }
+
+        val textLeft = MARGIN + logoSize + 8f
+        val textWidth = (rightEdge - textLeft - 4f).toInt().coerceAtLeast(100)
+        var textY = y + 12f
+
+        fun drawCenteredTextBlock(
+            text: String,
+            textSizeSp: Float,
+            colorInt: Int,
+            bold: Boolean,
+            gapAfter: Float = 1.5f
+        ) {
+            val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = colorInt
+                textSize = textSizeSp
+                typeface = Typeface.create(Typeface.DEFAULT, if (bold) Typeface.BOLD else Typeface.NORMAL)
+            }
+            val layout = StaticLayout.Builder.obtain(text, 0, text.length, tp, textWidth)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setLineSpacing(0f, 1.08f)
+                .setIncludePad(false)
+                .build()
+            canvas.save()
+            canvas.translate(textLeft, textY)
+            layout.draw(canvas)
+            canvas.restore()
+            textY += layout.height + gapAfter
+        }
+
+        drawCenteredTextBlock(
+            text = BhoomgaadiCompanyInfo.FULL_NAME_HI,
+            textSizeSp = 12.5f,
+            colorInt = Color.parseColor("#0B6B4F"),
+            bold = true,
+            gapAfter = 2.5f
+        )
+        drawCenteredTextBlock(
+            text = BhoomgaadiCompanyInfo.CIN_GST_LINE,
+            textSizeSp = 8.2f,
+            colorInt = Color.parseColor("#1A1C1A"),
+            bold = true,
+            gapAfter = 2f
+        )
+        drawCenteredTextBlock(
+            text = BhoomgaadiCompanyInfo.REGD_OFFICE_HI,
+            textSizeSp = 7.4f,
+            colorInt = Color.parseColor("#37474F"),
+            bold = false,
+            gapAfter = 1.5f
+        )
+        drawCenteredTextBlock(
+            text = BhoomgaadiCompanyInfo.CURRENT_ADDRESS_HI,
+            textSizeSp = 7.4f,
+            colorInt = Color.parseColor("#37474F"),
+            bold = false,
+            gapAfter = 1.5f
+        )
+        drawCenteredTextBlock(
+            text = BhoomgaadiCompanyInfo.CONTACT_HI,
+            textSizeSp = 8.0f,
+            colorInt = Color.parseColor("#0B6B4F"),
+            bold = true,
+            gapAfter = 3f
+        )
+        drawCenteredTextBlock(
+            text = "किसान खरीद रसीद  /  FARMER PROCUREMENT RECEIPT",
+            textSizeSp = 9.0f,
+            colorInt = Color.parseColor("#1A1C1A"),
+            bold = true,
+            gapAfter = 2f
+        )
+
+        y = max(logoTop + logoSize, textY) + 6f
         canvas.drawLine(MARGIN, y, rightEdge, y, borderPaint)
         y += 16f
 
@@ -187,7 +286,14 @@ object BillPdfGenerator {
         canvas.drawText(": ${h.locationNameSnapshot}", col2ValX, y, valuePaint)
         y += 15f
 
-        val formattedAadhaar = h.farmerAadhaarSnapshot.chunked(4).joinToString(" ")
+        val formattedAadhaar = if (h.farmerAadhaarSnapshot.isBlank() ||
+            h.farmerAadhaarSnapshot.startsWith("PENDING-", ignoreCase = true) ||
+            h.farmerAadhaarSnapshot.filter { it.isDigit() }.length != 12
+        ) {
+            "Pending"
+        } else {
+            h.farmerAadhaarSnapshot.filter { it.isDigit() }.chunked(4).joinToString(" ")
+        }
         canvas.drawText("Aadhaar No.", col1X, y, labelPaint)
         canvas.drawText(": $formattedAadhaar", col1ValX, y, bodyPaint)
         canvas.drawText("Temp. Godown", col2X, y, labelPaint)

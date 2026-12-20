@@ -9,12 +9,6 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.local.dao.*
 import com.example.data.local.entities.*
-import com.example.domain.model.RecordStatus
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import java.util.Calendar
 
 @Database(
     entities = [
@@ -149,88 +143,115 @@ abstract class BhoomgaadiDatabase : RoomDatabase() {
         }
 
         private fun buildDatabase(appContext: Context): BhoomgaadiDatabase {
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             return Room.databaseBuilder(
                 appContext,
                 BhoomgaadiDatabase::class.java,
                 DB_NAME
             )
                 .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
-                .addCallback(object : Callback() {
-                    override fun onCreate(db: SupportSQLiteDatabase) {
-                        super.onCreate(db)
-                        scope.launch {
-                            val instance = getInstance(appContext)
-                            seedReferenceMasters(instance.masterDao(), instance.geoDao())
-                        }
-                    }
-                })
                 .build()
         }
 
-        suspend fun seedReferenceMasters(masterDao: MasterDao, geoDao: GeoDao) {
-            val now = System.currentTimeMillis()
-            val year = Calendar.getInstance().get(Calendar.YEAR)
-
-            val defaultProducts = listOf(
-                ProductEntity("prod_little_millet", "Little Millet", 36.0, year, 1, RecordStatus.ACTIVE, now, now),
-                ProductEntity("prod_kodo", "Kodo Millet", 35.0, year, 2, RecordStatus.ACTIVE, now, now),
-                ProductEntity("prod_ragi", "Finger Millet (Ragi)", 42.0, year, 3, RecordStatus.ACTIVE, now, now),
-                ProductEntity("prod_paddy", "Jawaphool Aromatic Paddy", 36.0, year, 4, RecordStatus.ACTIVE, now, now),
-                ProductEntity("prod_black_rice", "Organic Black Rice Paddy", 65.0, year, 5, RecordStatus.ACTIVE, now, now),
-                ProductEntity("prod_mahua", "Dried Mahua Flower", 52.0, year, 6, RecordStatus.ACTIVE, now, now),
-                ProductEntity("prod_tamarind", "Desi Tamarind (Deseeded)", 72.0, year, 7, RecordStatus.ACTIVE, now, now),
-                ProductEntity("prod_cashew", "Raw Cashew Nut", 135.0, year, 8, RecordStatus.ACTIVE, now, now),
-                ProductEntity("prod_maize", "Desi Maize", 28.0, year, 9, RecordStatus.ACTIVE, now, now),
-                ProductEntity("prod_turmeric", "Organic Whole Turmeric", 95.0, year, 10, RecordStatus.ACTIVE, now, now)
+        /**
+         * One-time cleanup for existing installations that previously received pre-seeded
+         * default blocks, clusters, villages, locations, godowns, or products/rates.
+         * Deletes only untouched legacy default IDs that are not referenced by any bill,
+         * farmer, or custom child record.
+         */
+        suspend fun clearUnusedLegacyDefaultMasters(db: BhoomgaadiDatabase) {
+            val legacyProductIds = listOf(
+                "prod_little_millet", "prod_kodo", "prod_ragi", "prod_paddy", "prod_black_rice",
+                "prod_mahua", "prod_tamarind", "prod_cashew", "prod_maize", "prod_turmeric"
             )
-            masterDao.insertProducts(defaultProducts)
-
-            val defaultLocations = listOf(
-                LocationEntity("loc_katekalyan", "Katekalyan Haat", RecordStatus.ACTIVE, now, now),
-                LocationEntity("loc_dantewada", "Dantewada Main Center", RecordStatus.ACTIVE, now, now),
-                LocationEntity("loc_geedam", "Geedam Cluster Hub", RecordStatus.ACTIVE, now, now),
-                LocationEntity("loc_kuakonda", "Kuakonda Haat Bazaar", RecordStatus.ACTIVE, now, now)
+            val legacyLocationIds = listOf(
+                "loc_katekalyan", "loc_dantewada", "loc_geedam", "loc_kuakonda"
             )
-            masterDao.insertLocations(defaultLocations)
-
-            val defaultGodowns = listOf(
-                GodownEntity("gdw_ktk_01", "loc_katekalyan", "Muchnar TG-01", RecordStatus.ACTIVE, now, now),
-                GodownEntity("gdw_ktk_02", "loc_katekalyan", "Katekalyan Primary Shed", RecordStatus.ACTIVE, now, now),
-                GodownEntity("gdw_dtw_01", "loc_dantewada", "Dantewada Central Godown A", RecordStatus.ACTIVE, now, now),
-                GodownEntity("gdw_dtw_02", "loc_dantewada", "Dantewada Millet Shed", RecordStatus.ACTIVE, now, now),
-                GodownEntity("gdw_gdm_01", "loc_geedam", "Geedam SHG Storage Hall", RecordStatus.ACTIVE, now, now),
-                GodownEntity("gdw_kkn_01", "loc_kuakonda", "Kuakonda Panchayat Godown", RecordStatus.ACTIVE, now, now)
+            val legacyGodownIds = listOf(
+                "gdw_ktk_01", "gdw_ktk_02", "gdw_dtw_01", "gdw_dtw_02", "gdw_gdm_01", "gdw_kkn_01"
             )
-            masterDao.insertGodowns(defaultGodowns)
-
-            // Seed default Block -> Cluster -> Village cascade (extended automatically on Excel import)
-            val defaultBlocks = listOf(
-                BlockEntity("blk_katekalyan", "Katekalyan", now),
-                BlockEntity("blk_dantewada", "Dantewada", now),
-                BlockEntity("blk_geedam", "Geedam", now),
-                BlockEntity("blk_kuakonda", "Kuakonda", now)
+            val legacyBlockIds = listOf(
+                "blk_katekalyan", "blk_dantewada", "blk_geedam", "blk_kuakonda"
             )
-            geoDao.insertBlocks(defaultBlocks)
-
-            val defaultClusters = listOf(
-                ClusterEntity("cls_ktk_1", "blk_katekalyan", "Cluster 1", now),
-                ClusterEntity("cls_ktk_2", "blk_katekalyan", "Cluster 2", now),
-                ClusterEntity("cls_dtw_1", "blk_dantewada", "Dantewada Central", now),
-                ClusterEntity("cls_gdm_1", "blk_geedam", "Geedam North", now),
-                ClusterEntity("cls_kkn_1", "blk_kuakonda", "Kuakonda East", now)
+            val legacyClusterIds = listOf(
+                "cls_ktk_1", "cls_ktk_2", "cls_dtw_1", "cls_gdm_1", "cls_kkn_1"
             )
-            geoDao.insertClusters(defaultClusters)
-
-            val defaultVillages = listOf(
-                VillageEntity("vil_muchnar", "cls_ktk_1", "Muchnar", now),
-                VillageEntity("vil_gatam", "cls_ktk_1", "Gatam", now),
-                VillageEntity("vil_parcheli", "cls_ktk_2", "Parcheli", now),
-                VillageEntity("vil_kumharas", "cls_dtw_1", "Kumharras", now),
-                VillageEntity("vil_jawanga", "cls_gdm_1", "Jawanga", now),
-                VillageEntity("vil_nakulnar", "cls_kkn_1", "Nakulnar", now)
+            val legacyVillageIds = listOf(
+                "vil_muchnar", "vil_gatam", "vil_parcheli", "vil_kumharas", "vil_jawanga", "vil_nakulnar"
             )
-            geoDao.insertVillages(defaultVillages)
+
+            val sqlite = db.openHelper.writableDatabase
+            sqlite.beginTransaction()
+            try {
+                // Remove unused legacy products
+                legacyProductIds.forEach { id ->
+                    sqlite.execSQL(
+                        "DELETE FROM Products WHERE productId = ? AND NOT EXISTS (SELECT 1 FROM BillItems WHERE productId = ?)",
+                        arrayOf(id, id)
+                    )
+                }
+
+                // Remove unused legacy temporary godowns first (children of locations)
+                legacyGodownIds.forEach { id ->
+                    sqlite.execSQL(
+                        "DELETE FROM TemporaryGodowns WHERE godownId = ? AND NOT EXISTS (SELECT 1 FROM BillHeaders WHERE godownId = ?)",
+                        arrayOf(id, id)
+                    )
+                }
+
+                // Remove unused legacy procurement locations
+                legacyLocationIds.forEach { id ->
+                    sqlite.execSQL(
+                        """
+                        DELETE FROM ProcurementLocations
+                        WHERE locationId = ?
+                          AND NOT EXISTS (SELECT 1 FROM BillHeaders WHERE locationId = ?)
+                          AND NOT EXISTS (SELECT 1 FROM TemporaryGodowns WHERE locationId = ?)
+                        """.trimIndent(),
+                        arrayOf(id, id, id)
+                    )
+                }
+
+                // Remove unused legacy villages (children of clusters)
+                legacyVillageIds.forEach { id ->
+                    sqlite.execSQL(
+                        """
+                        DELETE FROM Villages
+                        WHERE villageId = ?
+                          AND NOT EXISTS (SELECT 1 FROM Farmers WHERE LOWER(village) = LOWER(Villages.villageName))
+                        """.trimIndent(),
+                        arrayOf(id)
+                    )
+                }
+
+                // Remove unused legacy clusters (children of blocks)
+                legacyClusterIds.forEach { id ->
+                    sqlite.execSQL(
+                        """
+                        DELETE FROM Clusters
+                        WHERE clusterId = ?
+                          AND NOT EXISTS (SELECT 1 FROM Villages WHERE clusterId = ?)
+                          AND NOT EXISTS (SELECT 1 FROM Farmers WHERE LOWER(cluster) = LOWER(Clusters.clusterName))
+                        """.trimIndent(),
+                        arrayOf(id, id)
+                    )
+                }
+
+                // Remove unused legacy blocks
+                legacyBlockIds.forEach { id ->
+                    sqlite.execSQL(
+                        """
+                        DELETE FROM Blocks
+                        WHERE blockId = ?
+                          AND NOT EXISTS (SELECT 1 FROM Clusters WHERE blockId = ?)
+                          AND NOT EXISTS (SELECT 1 FROM Farmers WHERE LOWER(block) = LOWER(Blocks.blockName))
+                        """.trimIndent(),
+                        arrayOf(id, id)
+                    )
+                }
+                sqlite.setTransactionSuccessful()
+            } finally {
+                sqlite.endTransaction()
+            }
         }
     }
 }

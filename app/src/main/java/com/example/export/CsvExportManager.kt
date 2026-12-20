@@ -104,7 +104,7 @@ class CsvExportManager(
         )
         val instructionsRows = listOf(
             listOf("Field", "Required?", "Accepted Format / Notes"),
-            listOf("Aadhaar Number", "REQUIRED", "12 digits (no letters). Format cell as Text in Excel so 12 digits stay intact."),
+            listOf("Aadhaar Number", "Optional", "12 digits if available. Leave blank if pending (officers can add it later in the app). Format cell as Text in Excel."),
             listOf("Farmer Name", "REQUIRED", "Full name of the farmer."),
             listOf("Father/Husband", "Optional", "Father or Husband name."),
             listOf("Mobile", "Optional", "10-digit mobile number."),
@@ -154,7 +154,8 @@ class CsvExportManager(
         farmers.forEach { f ->
             rows.add(
                 listOf(
-                    f.aadhaarNumber, f.farmerName, f.fatherOrHusbandName, f.mobileNumber,
+                    if (f.aadhaarNumber.startsWith("PENDING-", ignoreCase = true)) "" else f.aadhaarNumber,
+                    f.farmerName, f.fatherOrHusbandName, f.mobileNumber,
                     f.block, f.cluster, f.village, f.shgName, f.membershipStatus.label,
                     f.bmgdMemberCode, f.bankAccountType.label, f.accountHolderName, f.bankName,
                     f.fullAccountNumber, f.ifsc, f.branch, f.deviceId, dateFmt.format(Date(f.createdAt))
@@ -181,7 +182,9 @@ class CsvExportManager(
                 listOf(
                     h.billNumber, dateFmt.format(Date(h.billDateMillis)), h.billStatus.label,
                     if (h.revisionNumber > 0) "Rev ${h.revisionNumber}" else "Original",
-                    h.farmerNameSnapshot, h.farmerAadhaarSnapshot, h.farmerBlockSnapshot,
+                    h.farmerNameSnapshot,
+                    if (h.farmerAadhaarSnapshot.startsWith("PENDING-", ignoreCase = true)) "" else h.farmerAadhaarSnapshot,
+                    h.farmerBlockSnapshot,
                     h.farmerVillageSnapshot, h.farmerMembershipSnapshot.label,
                     h.accountHolderSnapshot, h.bankNameSnapshot, h.accountNumberSnapshot,
                     h.ifscSnapshot, h.locationNameSnapshot, h.godownNameSnapshot,
@@ -242,7 +245,7 @@ class CsvExportManager(
                 val bill = enrolledMap[f.farmerUuid]?.header
                 rows.add(
                     listOf(
-                        f.aadhaarNumber, f.farmerName, f.block, f.cluster, f.village, f.shgName,
+                        if (f.aadhaarNumber.startsWith("PENDING-", ignoreCase = true)) "" else f.aadhaarNumber, f.farmerName, f.block, f.cluster, f.village, f.shgName,
                         f.membershipStatus.label, f.bmgdMemberCode,
                         bill?.billNumber.orEmpty(),
                         bill?.let { String.format(Locale.US, "%.2f", it.membershipAmountInr) }.orEmpty()

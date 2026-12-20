@@ -79,6 +79,10 @@ class AppPreferences(context: Context) {
         get() = prefs.getLong("login_lockout_until", 0L)
         set(value) = prefs.edit().putLong("login_lockout_until", value).apply()
 
+    var defaultMastersCleared: Boolean
+        get() = prefs.getBoolean("default_masters_cleared_v1", false)
+        set(value) = prefs.edit().putBoolean("default_masters_cleared_v1", value).apply()
+
     fun getLastBillSequence(year: Int = procurementYear): Int =
         prefs.getInt("last_seq_$year", 0)
 

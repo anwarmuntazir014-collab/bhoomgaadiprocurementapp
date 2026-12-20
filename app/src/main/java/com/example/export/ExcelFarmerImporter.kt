@@ -27,7 +27,8 @@ data class FarmerImportSummary(
     val skippedCount: Int,
     val blocksAdded: Int,
     val clustersAdded: Int,
-    val villagesAdded: Int
+    val villagesAdded: Int,
+    val pendingAadhaarCount: Int = 0
 )
 
 private data class DetectedHeader(
@@ -101,7 +102,7 @@ class ExcelFarmerImporter(
                     ?.joinToString(", ")
                     .orEmpty()
                 throw IllegalArgumentException(
-                    "Required columns 'Aadhaar Number' and 'Farmer Name' not found. " +
+                    "Required column 'Farmer Name' not found. " +
                         (if (firstRowPreview.isNotBlank()) "Detected first row: [$firstRowPreview]. " else "") +
                         "Tap 'Download Empty Excel Template (.xlsx)' above for the exact format."
                 )
@@ -133,24 +134,47 @@ class ExcelFarmerImporter(
             var added = 0
             var updated = 0
             var skipped = 0
+            var pendingAadhaarCount = 0
             var blocksAdded = 0
             var clustersAdded = 0
             var villagesAdded = 0
+
+            // Preload existing farmers once for fast O(1) matching on 3,000+ row imports
+            val existingAll = farmerDao.getAllFarmersOnce()
+            val byAadhaar = existingAll.associateBy { it.aadhaarNumber }.toMutableMap()
+            val pendingByKey = existingAll
+                .filter { it.aadhaarNumber.startsWith("PENDING-", ignoreCase = true) || it.aadhaarNumber.filter { c -> c.isDigit() }.length != 12 }
+                .associateBy { pendingDedupKey(it.farmerName, it.village, it.fatherOrHusbandName, it.mobileNumber) }
+                .toMutableMap()
+            val pendingByCode = existingAll
+                .filter {
+                    it.bmgdMemberCode.isNotBlank() &&
+                        (it.aadhaarNumber.startsWith("PENDING-", ignoreCase = true) || it.aadhaarNumber.filter { c -> c.isDigit() }.length != 12)
+                }
+                .associateBy { it.bmgdMemberCode.trim().lowercase() }
+                .toMutableMap()
 
             val dataRows = chosenRows.drop(detected.headerRowIndex + 1)
             for (row in dataRows) {
                 if (row.all { it.isBlank() }) continue
 
-                val rawAadhaar = cell(row, colAadhaar).filter { it.isDigit() }
                 val farmerName = cell(row, colName).trim()
-                if (rawAadhaar.length != 12 || farmerName.isBlank()) {
+                if (farmerName.isBlank()) {
                     skipped++
                     continue
                 }
 
+                val fatherName = cell(row, colFather).trim()
+                val mobileClean = cell(row, colMobile).filter { it.isDigit() }.take(10)
                 val blockName = cell(row, colBlock).trim()
                 val clusterName = cell(row, colCluster).trim()
                 val villageName = cell(row, colVillage).trim()
+                val memberCode = cell(row, colMemberCode).trim()
+
+                val rawAadhaarDigits = if (colAadhaar >= 0) cell(row, colAadhaar).filter { it.isDigit() } else ""
+                val hasValidAadhaar = rawAadhaarDigits.length == 12
+                val dedupKey = pendingDedupKey(farmerName, villageName, fatherName, mobileClean)
+                val memberCodeKey = memberCode.lowercase()
 
                 // Auto-build cascading Block -> Cluster -> Village master tables
                 if (blockName.isNotBlank()) {
@@ -179,7 +203,6 @@ class ExcelFarmerImporter(
                 }
 
                 val rawMem = cell(row, colMembership).trim().lowercase()
-                val memberCode = cell(row, colMemberCode).trim()
                 val membershipStatus = when {
                     rawMem.contains("non") || rawMem == "no" || rawMem == "n" -> MembershipStatus.NON_MEMBER
                     rawMem.contains("member") || rawMem == "yes" || rawMem == "y" || memberCode.isNotBlank() -> MembershipStatus.MEMBER
@@ -194,62 +217,90 @@ class ExcelFarmerImporter(
                     else -> BankAccountType.OWN
                 }
 
-                val existing = farmerDao.getFarmerByAadhaar(rawAadhaar)
+                // Match existing farmer: by valid Aadhaar first, else matching pending farmer by member code or name+village+father+mobile
+                val existing: FarmerEntity? = when {
+                    hasValidAadhaar -> byAadhaar[rawAadhaarDigits]
+                        ?: (if (memberCodeKey.isNotBlank()) pendingByCode[memberCodeKey] else null)
+                        ?: pendingByKey[dedupKey]
+                    memberCodeKey.isNotBlank() -> pendingByCode[memberCodeKey] ?: pendingByKey[dedupKey]
+                    else -> pendingByKey[dedupKey]
+                }
+
                 val accHolder = cell(row, colAccHolder).trim().ifBlank {
                     if (bankType == BankAccountType.OWN) farmerName else ""
                 }
 
                 if (existing == null) {
-                    farmerDao.insertFarmer(
-                        FarmerEntity(
-                            farmerUuid = UUID.randomUUID().toString(),
-                            aadhaarNumber = rawAadhaar,
-                            farmerName = farmerName,
-                            fatherOrHusbandName = cell(row, colFather).trim(),
-                            mobileNumber = cell(row, colMobile).filter { it.isDigit() }.take(10),
-                            village = villageName,
-                            block = blockName,
-                            cluster = clusterName.ifBlank { if (blockName.isNotBlank()) "General Cluster" else "" },
-                            shgName = cell(row, colShg).trim(),
-                            membershipStatus = membershipStatus,
-                            bmgdMemberCode = memberCode,
-                            bankAccountType = bankType,
-                            relativeRelationship = null,
-                            accountHolderName = accHolder,
-                            bankName = cell(row, colBankName).trim(),
-                            fullAccountNumber = accNo,
-                            ifsc = cell(row, colIfsc).trim().uppercase(),
-                            branch = cell(row, colBranch).trim(),
-                            idDocPhotoPath = "",
-                            bankPassbookPhotoPath = "",
-                            createdAt = now,
-                            updatedAt = now,
-                            deviceId = deviceCode,
-                            syncStatus = SyncStatus.SYNCED
-                        )
+                    val finalAadhaar = if (hasValidAadhaar) {
+                        rawAadhaarDigits
+                    } else {
+                        pendingAadhaarCount++
+                        generatePendingAadhaarPlaceholder(byAadhaar.keys)
+                    }
+                    val newFarmer = FarmerEntity(
+                        farmerUuid = UUID.randomUUID().toString(),
+                        aadhaarNumber = finalAadhaar,
+                        farmerName = farmerName,
+                        fatherOrHusbandName = fatherName,
+                        mobileNumber = mobileClean,
+                        village = villageName,
+                        block = blockName,
+                        cluster = clusterName.ifBlank { if (blockName.isNotBlank()) "General Cluster" else "" },
+                        shgName = cell(row, colShg).trim(),
+                        membershipStatus = membershipStatus,
+                        bmgdMemberCode = memberCode,
+                        bankAccountType = bankType,
+                        relativeRelationship = null,
+                        accountHolderName = accHolder,
+                        bankName = cell(row, colBankName).trim(),
+                        fullAccountNumber = accNo,
+                        ifsc = cell(row, colIfsc).trim().uppercase(),
+                        branch = cell(row, colBranch).trim(),
+                        idDocPhotoPath = "",
+                        bankPassbookPhotoPath = "",
+                        createdAt = now,
+                        updatedAt = now,
+                        deviceId = deviceCode,
+                        syncStatus = SyncStatus.SYNCED
                     )
+                    farmerDao.insertFarmer(newFarmer)
+                    byAadhaar[finalAadhaar] = newFarmer
+                    if (!hasValidAadhaar) {
+                        pendingByKey[dedupKey] = newFarmer
+                        if (memberCodeKey.isNotBlank()) pendingByCode[memberCodeKey] = newFarmer
+                    }
                     added++
                 } else {
-                    farmerDao.updateFarmer(
-                        existing.copy(
-                            farmerName = farmerName,
-                            fatherOrHusbandName = cell(row, colFather).trim().ifBlank { existing.fatherOrHusbandName },
-                            mobileNumber = cell(row, colMobile).filter { it.isDigit() }.take(10).ifBlank { existing.mobileNumber },
-                            village = villageName.ifBlank { existing.village },
-                            block = blockName.ifBlank { existing.block },
-                            cluster = clusterName.ifBlank { existing.cluster },
-                            shgName = cell(row, colShg).trim().ifBlank { existing.shgName },
-                            membershipStatus = membershipStatus,
-                            bmgdMemberCode = memberCode.ifBlank { existing.bmgdMemberCode },
-                            bankAccountType = if (accNo.isNotBlank()) bankType else existing.bankAccountType,
-                            accountHolderName = accHolder.ifBlank { existing.accountHolderName },
-                            bankName = cell(row, colBankName).trim().ifBlank { existing.bankName },
-                            fullAccountNumber = accNo.ifBlank { existing.fullAccountNumber },
-                            ifsc = cell(row, colIfsc).trim().uppercase().ifBlank { existing.ifsc },
-                            branch = cell(row, colBranch).trim().ifBlank { existing.branch },
-                            updatedAt = now
-                        )
+                    val upgradedAadhaar = if (hasValidAadhaar) rawAadhaarDigits else existing.aadhaarNumber
+                    val stillPending = upgradedAadhaar.startsWith("PENDING-", ignoreCase = true) ||
+                        upgradedAadhaar.filter { it.isDigit() }.length != 12
+                    if (stillPending) pendingAadhaarCount++
+                    val updatedFarmer = existing.copy(
+                        aadhaarNumber = upgradedAadhaar,
+                        farmerName = farmerName,
+                        fatherOrHusbandName = fatherName.ifBlank { existing.fatherOrHusbandName },
+                        mobileNumber = mobileClean.ifBlank { existing.mobileNumber },
+                        village = villageName.ifBlank { existing.village },
+                        block = blockName.ifBlank { existing.block },
+                        cluster = clusterName.ifBlank { existing.cluster },
+                        shgName = cell(row, colShg).trim().ifBlank { existing.shgName },
+                        membershipStatus = membershipStatus,
+                        bmgdMemberCode = memberCode.ifBlank { existing.bmgdMemberCode },
+                        bankAccountType = if (accNo.isNotBlank()) bankType else existing.bankAccountType,
+                        accountHolderName = accHolder.ifBlank { existing.accountHolderName },
+                        bankName = cell(row, colBankName).trim().ifBlank { existing.bankName },
+                        fullAccountNumber = accNo.ifBlank { existing.fullAccountNumber },
+                        ifsc = cell(row, colIfsc).trim().uppercase().ifBlank { existing.ifsc },
+                        branch = cell(row, colBranch).trim().ifBlank { existing.branch },
+                        updatedAt = now
                     )
+                    farmerDao.updateFarmer(updatedFarmer)
+                    byAadhaar.remove(existing.aadhaarNumber)
+                    byAadhaar[upgradedAadhaar] = updatedFarmer
+                    if (!stillPending) {
+                        pendingByKey.remove(dedupKey)
+                        if (memberCodeKey.isNotBlank()) pendingByCode.remove(memberCodeKey)
+                    }
                     updated++
                 }
             }
@@ -261,13 +312,15 @@ class ExcelFarmerImporter(
                 skippedCount = skipped,
                 blocksAdded = blocksAdded,
                 clustersAdded = clustersAdded,
-                villagesAdded = villagesAdded
+                villagesAdded = villagesAdded,
+                pendingAadhaarCount = pendingAadhaarCount
             )
         }
     }
 
     private fun detectHeaderRow(rows: List<List<String>>): DetectedHeader? {
         val scanLimit = minOf(rows.size, 15)
+        // First pass: prefer a row that has both Aadhaar and Farmer Name
         for (rowIdx in 0 until scanLimit) {
             val normalized = rows[rowIdx].map { normalizeHeader(it) }
             if (normalized.all { it.isBlank() }) continue
@@ -286,7 +339,30 @@ class ExcelFarmerImporter(
                 return DetectedHeader(rowIdx, colAadhaar, colName, normalized)
             }
         }
+        // Fallback: allow sheets that have Farmer Name even if Aadhaar column is absent
+        for (rowIdx in 0 until scanLimit) {
+            val normalized = rows[rowIdx].map { normalizeHeader(it) }
+            if (normalized.all { it.isBlank() }) continue
+            val colName = findCol(
+                normalized,
+                "farmername", "beneficiaryname", "membername", "kisanname",
+                "fullname", "nameoffarmer", "name", "farmer"
+            )
+            if (colName >= 0) {
+                return DetectedHeader(rowIdx, -1, colName, normalized)
+            }
+        }
         return null
+    }
+
+    private fun pendingDedupKey(name: String, village: String, father: String, mobile: String): String =
+        listOf(name, village, father, mobile).joinToString("|") { it.trim().lowercase() }
+
+    private fun generatePendingAadhaarPlaceholder(existingKeys: Set<String>): String {
+        while (true) {
+            val candidate = "PENDING-${UUID.randomUUID().toString().replace("-", "").take(8).uppercase()}"
+            if (candidate !in existingKeys) return candidate
+        }
     }
 
     private fun parseAllXlsxSheets(xlsxBytes: ByteArray): List<List<List<String>>> {

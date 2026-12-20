@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 import com.example.domain.model.AppLanguage
+import com.example.ui.components.isPendingAadhaar
 
 enum class FarmerSearchMode(val label: String, val hindiLabel: String) {
     AADHAAR("Aadhaar No.", "आधार नंबर"),
@@ -165,7 +166,7 @@ class FarmerViewModel(private val repository: ProcurementRepository) : ViewModel
                 farmerUuid = f.farmerUuid,
                 isEditMode = true,
                 step = 0,
-                aadhaarNumber = f.aadhaarNumber,
+                aadhaarNumber = if (isPendingAadhaar(f.aadhaarNumber)) "" else f.aadhaarNumber,
                 farmerName = f.farmerName,
                 fatherOrHusbandName = f.fatherOrHusbandName,
                 mobileNumber = f.mobileNumber,
@@ -270,7 +271,7 @@ class FarmerViewModel(private val repository: ProcurementRepository) : ViewModel
     private fun validateBasicStep(s: FarmerFormUiState): String? {
         val digitsAadhaar = s.aadhaarNumber.filter { it.isDigit() }
         return when {
-            digitsAadhaar.length != 12 -> "Enter a valid 12-digit Aadhaar number."
+            digitsAadhaar.isNotEmpty() && digitsAadhaar.length != 12 -> "Enter a valid 12-digit Aadhaar number, or leave blank if pending."
             s.farmerName.isBlank() -> "Farmer full name is required."
             s.block.isBlank() -> "Please select a Block first."
             s.cluster.isBlank() -> "Please select a Cluster for ${s.block}."

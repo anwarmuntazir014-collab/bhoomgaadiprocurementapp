@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -80,18 +81,20 @@ fun LoginScreen(
                 Spacer(Modifier.height(6.dp))
 
                 // Bhoomgaadi Brand Emblem
-                Box(
-                    modifier = Modifier
-                        .size(76.dp)
-                        .clip(CircleShape)
-                        .background(BhoomgaadiDarkGreen),
-                    contentAlignment = Alignment.Center
+                Surface(
+                    modifier = Modifier.size(86.dp),
+                    shape = CircleShape,
+                    color = Color.White,
+                    border = BorderStroke(1.5.dp, BhoomgaadiGreen.copy(alpha = 0.35f)),
+                    shadowElevation = 2.dp
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.bhoomgaadi_icon_fg_1795197116085),
+                        painter = painterResource(id = R.drawable.bhoomgaadi_logo),
                         contentDescription = strings.brandName,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(4.dp)
                     )
                 }
 

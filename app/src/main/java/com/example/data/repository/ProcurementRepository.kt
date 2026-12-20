@@ -435,6 +435,18 @@ class ProcurementRepository(
         village
     }
 
+    suspend fun deleteBlock(blockId: String) = withContext(Dispatchers.IO) {
+        db.geoDao().deleteBlock(blockId)
+    }
+
+    suspend fun deleteCluster(clusterId: String) = withContext(Dispatchers.IO) {
+        db.geoDao().deleteCluster(clusterId)
+    }
+
+    suspend fun deleteVillage(villageId: String) = withContext(Dispatchers.IO) {
+        db.geoDao().deleteVillage(villageId)
+    }
+
     // ==================== EXCEL MASTER DATA IMPORT ====================
     suspend fun importFarmersFromExcel(actor: UserEntity, uri: Uri): Result<FarmerImportSummary> =
         withContext(Dispatchers.IO) {
@@ -447,7 +459,7 @@ class ProcurementRepository(
                     actionType = AuditActionType.FARMERS_IMPORTED,
                     entityType = "FarmerMaster",
                     entityId = "excel_import",
-                    summary = "Excel import: ${summary.addedCount} added, ${summary.updatedCount} updated, ${summary.blocksAdded} blocks, ${summary.clustersAdded} clusters, ${summary.villagesAdded} villages",
+                    summary = "Excel import: ${summary.addedCount} added, ${summary.updatedCount} updated, ${summary.pendingAadhaarCount} Aadhaar pending, ${summary.blocksAdded} blocks, ${summary.clustersAdded} clusters, ${summary.villagesAdded} villages",
                     actorOverride = actor.displayName
                 )
             }
@@ -461,21 +473,38 @@ class ProcurementRepository(
 
     fun observeFarmerCount(): Flow<Int> = db.farmerDao().observeFarmerCount()
     suspend fun getFarmerByUuid(uuid: String): FarmerEntity? = db.farmerDao().getFarmerByUuid(uuid)
-    suspend fun getFarmerByAadhaar(aadhaar: String): FarmerEntity? =
-        db.farmerDao().getFarmerByAadhaar(aadhaar.filter { it.isDigit() })
+    suspend fun getFarmerByAadhaar(aadhaar: String): FarmerEntity? {
+        val digits = aadhaar.filter { it.isDigit() }
+        if (digits.length != 12) return null
+        return db.farmerDao().getFarmerByAadhaar(digits)
+    }
     suspend fun getFarmerByMemberCode(code: String): FarmerEntity? =
         db.farmerDao().getFarmerByMemberCode(code.trim())
 
     suspend fun saveFarmer(farmer: FarmerEntity, isUpdate: Boolean, actorName: String = prefs.operatorName): Result<FarmerEntity> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val cleanedAadhaar = farmer.aadhaarNumber.filter { it.isDigit() }
-                if (cleanedAadhaar.length != 12) {
-                    throw IllegalArgumentException("Aadhaar number must be exactly 12 digits.")
-                }
-                val existingByAadhaar = db.farmerDao().getFarmerByAadhaar(cleanedAadhaar)
-                if (existingByAadhaar != null && existingByAadhaar.farmerUuid != farmer.farmerUuid) {
-                    throw IllegalStateException("A farmer with Aadhaar $cleanedAadhaar is already registered (${existingByAadhaar.farmerName}).")
+                val rawTrimmed = farmer.aadhaarNumber.trim()
+                val isPlaceholder = rawTrimmed.isBlank() || rawTrimmed.startsWith("PENDING-", ignoreCase = true)
+                val cleanedAadhaar = if (isPlaceholder) {
+                    if (isUpdate) {
+                        val existingRecord = db.farmerDao().getFarmerByUuid(farmer.farmerUuid)
+                        existingRecord?.aadhaarNumber?.takeIf {
+                            it.startsWith("PENDING-", ignoreCase = true) || it.filter { c -> c.isDigit() }.length != 12
+                        } ?: "PENDING-${java.util.UUID.randomUUID().toString().replace("-", "").take(8).uppercase()}"
+                    } else {
+                        "PENDING-${java.util.UUID.randomUUID().toString().replace("-", "").take(8).uppercase()}"
+                    }
+                } else {
+                    val digits = rawTrimmed.filter { it.isDigit() }
+                    if (digits.length != 12) {
+                        throw IllegalArgumentException("Aadhaar number must be exactly 12 digits (or leave blank if pending).")
+                    }
+                    val existingByAadhaar = db.farmerDao().getFarmerByAadhaar(digits)
+                    if (existingByAadhaar != null && existingByAadhaar.farmerUuid != farmer.farmerUuid) {
+                        throw IllegalStateException("A farmer with Aadhaar $digits is already registered (${existingByAadhaar.farmerName}).")
+                    }
+                    digits
                 }
 
                 // Ensure selected Block -> Cluster -> Village exists in Geo tables
@@ -544,6 +573,18 @@ class ProcurementRepository(
 
     suspend fun upsertGodown(godown: GodownEntity) = withContext(Dispatchers.IO) {
         db.masterDao().upsertGodown(godown)
+    }
+
+    suspend fun deleteProduct(productId: String) = withContext(Dispatchers.IO) {
+        db.masterDao().deleteProduct(productId)
+    }
+
+    suspend fun deleteLocation(locationId: String) = withContext(Dispatchers.IO) {
+        db.masterDao().deleteLocation(locationId)
+    }
+
+    suspend fun deleteGodown(godownId: String) = withContext(Dispatchers.IO) {
+        db.masterDao().deleteGodown(godownId)
     }
 
     // ==================== BILLS (CREATE, AUDITED EDIT, CANCEL) ====================

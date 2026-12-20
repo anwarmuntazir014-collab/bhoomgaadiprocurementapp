@@ -82,9 +82,11 @@ fun ExportScreen(
                         lastImportSummary = importRes
                         snackbarHostState.showSnackbar(
                             if (isHindi) {
-                                "इम्पोर्ट पूर्ण: ${importRes.addedCount} नए जोड़े गए, ${importRes.updatedCount} अपडेट हुए।"
+                                val pendingNote = if (importRes.pendingAadhaarCount > 0) " (${importRes.pendingAadhaarCount} आधार लंबित)" else ""
+                                "इम्पोर्ट पूर्ण: ${importRes.addedCount} नए जोड़े गए, ${importRes.updatedCount} अपडेट हुए$pendingNote।"
                             } else {
-                                "Imported: ${importRes.addedCount} added, ${importRes.updatedCount} updated."
+                                val pendingNote = if (importRes.pendingAadhaarCount > 0) " (${importRes.pendingAadhaarCount} Aadhaar pending)" else ""
+                                "Imported: ${importRes.addedCount} added, ${importRes.updatedCount} updated$pendingNote."
                             }
                         )
                     },
@@ -249,9 +251,9 @@ fun ExportScreen(
                     ) {
                         Text(
                             text = if (isHindi) {
-                                "अपनी मौजूदा किसान एक्सेल (.xlsx) या CSV फ़ाइल लोड करें (सदस्य और गैर-सदस्य)। आधार नंबर से अपने आप अपडेट होगा और ब्लॉक → क्लस्टर → गाँव की सूची बन जाएगी।"
+                                "अपनी मौजूदा किसान एक्सेल (.xlsx) या CSV फ़ाइल लोड करें (सदस्य और गैर-सदस्य)। बिना आधार नंबर वाले किसान भी 'आधार लंबित' के रूप में सेव हो जाएंगे और अधिकारी खरीद के समय उन्हें अपडेट कर सकेंगे।"
                             } else {
-                                "Load your existing Farmers Excel (.xlsx) or CSV sheet (Member & Non-Member). Automatically upserts by Aadhaar and builds Block → Cluster → Village dropdown lists."
+                                "Load your existing Farmers Excel (.xlsx) or CSV sheet (Member & Non-Member). Farmers without Aadhaar are imported safely as 'Aadhaar Pending' so officers can update them during procurement."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
@@ -326,7 +328,8 @@ fun ExportScreen(
                                     (if (isHindi) "कुल पंक्तियाँ पढ़ी गईं" else "Total Rows Read") to s.totalRowsRead.toString(),
                                     (if (isHindi) "नए किसान जोड़े गए" else "New Farmers Added") to s.addedCount.toString(),
                                     (if (isHindi) "मौजूदा अपडेट हुए" else "Existing Updated") to s.updatedCount.toString(),
-                                    (if (isHindi) "छोड़े गए (अमान्य आधार)" else "Skipped (Invalid Aadhaar)") to s.skippedCount.toString(),
+                                    (if (isHindi) "आधार लंबित (इम्पोर्ट हुए)" else "Aadhaar Pending (Imported)") to s.pendingAadhaarCount.toString(),
+                                    (if (isHindi) "छोड़े गए (नाम खाली)" else "Skipped (Blank Name)") to s.skippedCount.toString(),
                                     (if (isHindi) "नए ब्लॉक / क्लस्टर / गाँव" else "New Blocks / Clusters / Villages") to "${s.blocksAdded} / ${s.clustersAdded} / ${s.villagesAdded}"
                                 )
                             )

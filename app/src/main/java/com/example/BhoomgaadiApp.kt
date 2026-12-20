@@ -38,7 +38,10 @@ class BhoomgaadiApp : Application() {
         appScope.launch {
             val db = BhoomgaadiDatabase.getInstance(this@BhoomgaadiApp)
             db.openHelper.writableDatabase
-            BhoomgaadiDatabase.seedReferenceMasters(db.masterDao(), db.geoDao())
+            if (!appPreferences.defaultMastersCleared) {
+                BhoomgaadiDatabase.clearUnusedLegacyDefaultMasters(db)
+                appPreferences.defaultMastersCleared = true
+            }
         }
         PeriodicDriveSyncWorker.schedule(this)
     }
