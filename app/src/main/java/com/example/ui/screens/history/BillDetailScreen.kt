@@ -148,7 +148,10 @@ fun BillDetailScreen(
                     KeyValueTable(
                         rows = listOf(
                             strings.farmerNameLabel to h.farmerNameSnapshot,
-                            strings.aadhaar12Digit to formatAadhaarSpaced(h.farmerAadhaarSnapshot),
+                            strings.aadhaar12Digit to maskAadhaar(
+                                h.farmerAadhaarSnapshot,
+                                if (language == com.example.domain.model.AppLanguage.HINDI) "आधार लंबित" else "Aadhaar Pending"
+                            ),
                             "${strings.village} / ${strings.block}" to "${h.farmerVillageSnapshot}, ${h.farmerBlockSnapshot}",
                             strings.membershipStatusLabel to if (h.membershipEnrolled) {
                                 "${strings.membershipFeeLabel} (₹${h.membershipAmountInr.toInt()})"
@@ -156,7 +159,7 @@ fun BillDetailScreen(
                                 h.farmerMembershipSnapshot.labelFor(language)
                             },
                             strings.bankDetails to if (h.accountNumberSnapshot.isNotBlank()) {
-                                "${h.bankNameSnapshot} • ${h.accountNumberSnapshot}"
+                                "${h.bankNameSnapshot} • ${maskBankAccount(h.accountNumberSnapshot)}"
                             } else {
                                 strings.noBankAdded
                             }

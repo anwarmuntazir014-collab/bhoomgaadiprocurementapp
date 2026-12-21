@@ -15,6 +15,7 @@ import com.example.sync.DriveUploadWorker
 import com.example.sync.PeriodicDriveSyncWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -470,6 +471,17 @@ class ProcurementRepository(
     fun observeAllFarmers(): Flow<List<FarmerEntity>> = db.farmerDao().observeAllFarmers()
     fun searchFarmers(query: String): Flow<List<FarmerEntity>> =
         if (query.isBlank()) db.farmerDao().observeAllFarmers() else db.farmerDao().searchFarmers(query.trim())
+
+    fun searchFarmersByAadhaarNameVillage(query: String): Flow<List<FarmerEntity>> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return flowOf(emptyList())
+        val compact = trimmed.replace(" ", "").replace("-", "")
+        val isDigitsOnly = compact.isNotEmpty() && compact.all { it.isDigit() }
+        val textQuery = if (isDigitsOnly) "\u0000" else trimmed
+        val digitQuery = if (isDigitsOnly) compact else ""
+        return db.farmerDao().searchFarmersByAadhaarNameVillage(textQuery, digitQuery)
+    }
+
 
     fun observeFarmerCount(): Flow<Int> = db.farmerDao().observeFarmerCount()
     suspend fun getFarmerByUuid(uuid: String): FarmerEntity? = db.farmerDao().getFarmerByUuid(uuid)

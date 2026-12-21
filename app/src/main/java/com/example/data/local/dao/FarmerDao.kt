@@ -28,6 +28,18 @@ interface FarmerDao {
     )
     fun searchFarmers(query: String): Flow<List<FarmerEntity>>
 
+    @Query(
+        """
+        SELECT * FROM Farmers
+        WHERE farmerName LIKE '%' || :query || '%'
+           OR village LIKE '%' || :query || '%'
+           OR (aadhaarNumber NOT LIKE 'PENDING-%' AND aadhaarNumber LIKE '%' || :digitQuery || '%' AND :digitQuery != '')
+        ORDER BY farmerName ASC
+        """
+    )
+    fun searchFarmersByAadhaarNameVillage(query: String, digitQuery: String): Flow<List<FarmerEntity>>
+
+
     @Query("SELECT * FROM Farmers WHERE farmerUuid = :uuid LIMIT 1")
     suspend fun getFarmerByUuid(uuid: String): FarmerEntity?
 

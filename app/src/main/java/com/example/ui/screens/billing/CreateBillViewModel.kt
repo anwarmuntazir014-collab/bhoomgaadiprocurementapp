@@ -8,6 +8,7 @@ import com.example.data.repository.ProcurementRepository
 import com.example.domain.model.BillDraft
 import com.example.domain.model.BillDraftLineItem
 import com.example.domain.model.MembershipStatus
+import com.example.ui.components.isFarmerPrivacyQueryAllowed
 import com.example.ui.components.isPendingAadhaar
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
@@ -50,9 +51,15 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val matchingFarmers: StateFlow<List<FarmerEntity>> = _uiState
-        .map { it.aadhaarInput }
+        .map { it.aadhaarInput.trim() }
         .distinctUntilChanged()
-        .flatMapLatest { repository.searchFarmers(it) }
+        .flatMapLatest { query ->
+            if (!isFarmerPrivacyQueryAllowed(query)) {
+                flowOf(emptyList())
+            } else {
+                repository.searchFarmersByAadhaarNameVillage(query)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     @OptIn(ExperimentalCoroutinesApi::class)

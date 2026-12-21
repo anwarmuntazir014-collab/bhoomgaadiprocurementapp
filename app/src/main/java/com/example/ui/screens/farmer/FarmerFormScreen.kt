@@ -214,30 +214,55 @@ fun FarmerFormScreen(
                 when (state.step) {
                     0 -> {
                         SectionCard(title = strings.basicDetails) {
-                            OutlinedTextField(
-                                value = state.aadhaarNumber,
-                                onValueChange = { v ->
-                                    viewModel.updateForm { it.copy(aadhaarNumber = v.filter { c -> c.isDigit() }.take(12)) }
-                                },
-                                label = { Text("${strings.aadhaar12Digit} (${strings.optional})") },
-                                supportingText = {
-                                    Text(
-                                        if (state.aadhaarNumber.isEmpty()) {
-                                            if (isHindi) "लंबित हो तो खाली छोड़ें — उपलब्ध होने पर 12 अंक दर्ज करें"
-                                            else "Leave blank if pending — enter 12 digits when available"
-                                        } else {
-                                            if (isHindi) "${state.aadhaarNumber.length}/12 अंक"
-                                            else "${state.aadhaarNumber.length}/12 digits"
+                            if (state.hasExistingAadhaar) {
+                                OutlinedTextField(
+                                    value = maskAadhaar(state.aadhaarNumber),
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    label = { Text(strings.aadhaar12Digit) },
+                                    trailingIcon = {
+                                        TextButton(onClick = { viewModel.beginReplaceAadhaar() }) {
+                                            Text(if (isHindi) "बदलें" else "Change")
                                         }
-                                    )
-                                },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("farmer_aadhaar_input")
-                            )
+                                    },
+                                    supportingText = {
+                                        Text(
+                                            if (isHindi) "गोपनीयता के लिए पहले 8 अंक छिपाए गए हैं। बदलने के लिए 'बदलें' पर टैप करें।"
+                                            else "First 8 digits are masked for privacy. Tap 'Change' to enter a new number."
+                                        )
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("farmer_aadhaar_masked_display")
+                                )
+                            } else {
+                                OutlinedTextField(
+                                    value = state.aadhaarNumber,
+                                    onValueChange = { v ->
+                                        viewModel.updateForm { it.copy(aadhaarNumber = v.filter { c -> c.isDigit() }.take(12)) }
+                                    },
+                                    label = { Text("${strings.aadhaar12Digit} (${strings.optional})") },
+                                    supportingText = {
+                                        Text(
+                                            if (state.aadhaarNumber.isEmpty()) {
+                                                if (isHindi) "लंबित हो तो खाली छोड़ें — उपलब्ध होने पर 12 अंक दर्ज करें"
+                                                else "Leave blank if pending — enter 12 digits when available"
+                                            } else {
+                                                if (isHindi) "${state.aadhaarNumber.length}/12 अंक"
+                                                else "${state.aadhaarNumber.length}/12 digits"
+                                            }
+                                        )
+                                    },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("farmer_aadhaar_input")
+                                )
+                            }
                             Spacer(Modifier.height(10.dp))
                             OutlinedTextField(
                                 value = state.farmerName,
@@ -432,44 +457,69 @@ fun FarmerFormScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 Spacer(Modifier.height(10.dp))
-                                OutlinedTextField(
-                                    value = state.fullAccountNumber,
-                                    onValueChange = { v ->
-                                        viewModel.updateForm { it.copy(fullAccountNumber = v.filter { c -> c.isDigit() }) }
-                                    },
-                                    label = { Text("${strings.accountNumberLabel} *") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("farmer_bank_ac_input")
-                                )
-                                Spacer(Modifier.height(10.dp))
-                                val mismatch = state.confirmAccountNumber.isNotEmpty() &&
-                                    state.confirmAccountNumber != state.fullAccountNumber
-                                OutlinedTextField(
-                                    value = state.confirmAccountNumber,
-                                    onValueChange = { v ->
-                                        viewModel.updateForm { it.copy(confirmAccountNumber = v.filter { c -> c.isDigit() }) }
-                                    },
-                                    label = { Text("${strings.confirmAccountNumber} *") },
-                                    isError = mismatch,
-                                    supportingText = {
-                                        if (mismatch) {
+                                if (state.hasExistingBankAccount) {
+                                    OutlinedTextField(
+                                        value = maskBankAccount(state.fullAccountNumber),
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text(strings.accountNumberLabel) },
+                                        trailingIcon = {
+                                            TextButton(onClick = { viewModel.beginReplaceBankAccount() }) {
+                                                Text(if (isHindi) "बदलें" else "Change")
+                                            }
+                                        },
+                                        supportingText = {
                                             Text(
-                                                if (isHindi) "दोनों खाता नंबर मेल नहीं खा रहे हैं" else "Account numbers do not match",
-                                                color = DangerRed
+                                                if (isHindi) "गोपनीयता के लिए केवल अंतिम 5 अंक दिखाए जा रहे हैं। बदलने के लिए 'बदलें' पर टैप करें।"
+                                                else "Only last 5 digits are shown for privacy. Tap 'Change' to enter a new account."
                                             )
-                                        }
-                                    },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("farmer_bank_confirm_ac_input")
-                                )
+                                        },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("farmer_bank_ac_masked_display")
+                                    )
+                                } else {
+                                    OutlinedTextField(
+                                        value = state.fullAccountNumber,
+                                        onValueChange = { v ->
+                                            viewModel.updateForm { it.copy(fullAccountNumber = v.filter { c -> c.isDigit() }) }
+                                        },
+                                        label = { Text("${strings.accountNumberLabel} *") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("farmer_bank_ac_input")
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    val mismatch = state.confirmAccountNumber.isNotEmpty() &&
+                                        state.confirmAccountNumber != state.fullAccountNumber
+                                    OutlinedTextField(
+                                        value = state.confirmAccountNumber,
+                                        onValueChange = { v ->
+                                            viewModel.updateForm { it.copy(confirmAccountNumber = v.filter { c -> c.isDigit() }) }
+                                        },
+                                        label = { Text("${strings.confirmAccountNumber} *") },
+                                        isError = mismatch,
+                                        supportingText = {
+                                            if (mismatch) {
+                                                Text(
+                                                    if (isHindi) "दोनों खाता नंबर मेल नहीं खा रहे हैं" else "Account numbers do not match",
+                                                    color = DangerRed
+                                                )
+                                            }
+                                        },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("farmer_bank_confirm_ac_input")
+                                    )
+                                }
                                 Spacer(Modifier.height(10.dp))
                                 OutlinedTextField(
                                     value = state.ifsc,
@@ -566,7 +616,7 @@ fun FarmerFormScreen(
                             }
                             KeyValueTable(
                                 rows = listOf(
-                                    strings.aadhaar12Digit to formatAadhaarSpaced(
+                                    strings.aadhaar12Digit to maskAadhaar(
                                         saved.aadhaarNumber,
                                         if (isHindi) "आधार लंबित" else "Aadhaar Pending"
                                     ),
@@ -578,7 +628,7 @@ fun FarmerFormScreen(
                                     strings.shgNameLabel to saved.shgName,
                                     strings.membershipStatusLabel to saved.membershipStatus.labelFor(strings.language),
                                     strings.accountNumberLabel to if (saved.fullAccountNumber.isBlank()) (if (isHindi) "नहीं" else "None")
-                                    else "******${saved.fullAccountNumber.takeLast(4)} (${saved.bankName.ifBlank { saved.ifsc }})"
+                                    else "${maskBankAccount(saved.fullAccountNumber)} (${saved.bankName.ifBlank { saved.ifsc }})"
                                 )
                             )
                             Spacer(Modifier.height(8.dp))

@@ -426,14 +426,35 @@ fun isPendingAadhaar(aadhaar: String): Boolean {
         trimmed.filter { it.isDigit() }.length != 12
 }
 
-fun formatAadhaarSpaced(aadhaar: String, pendingText: String = "Pending"): String {
-    if (isPendingAadhaar(aadhaar)) return pendingText
-    val digits = aadhaar.filter { it.isDigit() }
-    return digits.chunked(4).joinToString(" ")
-}
+fun formatAadhaarSpaced(aadhaar: String, pendingText: String = "Pending"): String =
+    maskAadhaar(aadhaar, pendingText)
 
 fun maskAadhaar(aadhaar: String, pendingText: String = "Pending"): String {
     if (isPendingAadhaar(aadhaar)) return pendingText
     val digits = aadhaar.filter { it.isDigit() }
-    return "XXXX-XXXX-${digits.takeLast(4)}"
+    return "XXXX XXXX ${digits.takeLast(4)}"
+}
+
+fun maskBankAccount(accountNumber: String, emptyText: String = "None"): String {
+    val trimmed = accountNumber.trim()
+    if (trimmed.isBlank()) return emptyText
+    val visible = trimmed.takeLast(5)
+    val maskedCount = (trimmed.length - visible.length).coerceAtLeast(0)
+    return if (maskedCount == 0) visible else "${"X".repeat(maskedCount)}$visible"
+}
+
+fun isNumericSearchQuery(rawQuery: String): Boolean {
+    val compact = rawQuery.trim().replace(" ", "").replace("-", "")
+    return compact.isNotEmpty() && compact.all { it.isDigit() }
+}
+
+fun isFarmerPrivacyQueryAllowed(rawQuery: String): Boolean {
+    val trimmed = rawQuery.trim()
+    if (trimmed.isEmpty()) return false
+    val compact = trimmed.replace(" ", "").replace("-", "")
+    if (compact.all { it.isDigit() }) {
+        return compact.length >= 4
+    }
+    val hasDevanagari = trimmed.any { it in '\u0900'..'\u097F' }
+    return if (hasDevanagari) trimmed.length >= 2 else trimmed.length >= 3
 }

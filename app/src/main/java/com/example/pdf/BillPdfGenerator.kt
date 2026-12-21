@@ -286,13 +286,14 @@ object BillPdfGenerator {
         canvas.drawText(": ${h.locationNameSnapshot}", col2ValX, y, valuePaint)
         y += 15f
 
+        val aadhaarDigits = h.farmerAadhaarSnapshot.filter { it.isDigit() }
         val formattedAadhaar = if (h.farmerAadhaarSnapshot.isBlank() ||
             h.farmerAadhaarSnapshot.startsWith("PENDING-", ignoreCase = true) ||
-            h.farmerAadhaarSnapshot.filter { it.isDigit() }.length != 12
+            aadhaarDigits.length != 12
         ) {
             "Pending"
         } else {
-            h.farmerAadhaarSnapshot.filter { it.isDigit() }.chunked(4).joinToString(" ")
+            "XXXX XXXX ${aadhaarDigits.takeLast(4)}"
         }
         canvas.drawText("Aadhaar No.", col1X, y, labelPaint)
         canvas.drawText(": $formattedAadhaar", col1ValX, y, bodyPaint)
@@ -318,8 +319,11 @@ object BillPdfGenerator {
         y += 15f
 
         if (h.accountNumberSnapshot.isNotBlank()) {
+            val trimmedAcc = h.accountNumberSnapshot.trim()
+            val visibleAcc = trimmedAcc.takeLast(5)
+            val maskedAcc = if (trimmedAcc.length <= 5) visibleAcc else "${"X".repeat(trimmedAcc.length - 5)}$visibleAcc"
             canvas.drawText("Bank / A/C", col1X, y, labelPaint)
-            canvas.drawText(": ${h.bankNameSnapshot} | A/C: ${h.accountNumberSnapshot} | IFSC: ${h.ifscSnapshot}", col1ValX, y, bodyPaint)
+            canvas.drawText(": ${h.bankNameSnapshot} | A/C: $maskedAcc | IFSC: ${h.ifscSnapshot}", col1ValX, y, bodyPaint)
             y += 16f
         } else {
             y += 6f

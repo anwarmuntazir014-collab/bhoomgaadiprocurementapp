@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 import com.example.domain.model.AppLanguage
+import com.example.ui.components.isFarmerPrivacyQueryAllowed
 import com.example.ui.components.isPendingAadhaar
 
 enum class FarmerSearchMode(val label: String, val hindiLabel: String) {
@@ -40,6 +41,7 @@ data class FarmerFormUiState(
     val isEditMode: Boolean = false,
     val step: Int = 0, // 0: Basic (Block->Cluster->Village), 1: Bank Details, 2: Document Photos, 3: Added Summary
     val aadhaarNumber: String = "",
+    val hasExistingAadhaar: Boolean = false,
     val farmerName: String = "",
     val fatherOrHusbandName: String = "",
     val mobileNumber: String = "",
@@ -57,6 +59,7 @@ data class FarmerFormUiState(
     val bankName: String = "",
     val fullAccountNumber: String = "",
     val confirmAccountNumber: String = "",
+    val hasExistingBankAccount: Boolean = false,
     val ifsc: String = "",
     val branch: String = "",
     val farmerPhotoPath: String = "",
@@ -78,6 +81,19 @@ class FarmerViewModel(private val repository: ProcurementRepository) : ViewModel
     @OptIn(ExperimentalCoroutinesApi::class)
     val farmers: StateFlow<List<FarmerEntity>> = _searchQuery
         .flatMapLatest { query -> repository.searchFarmers(query) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val privacyMatchedFarmers: StateFlow<List<FarmerEntity>> = _searchQuery
+        .map { it.trim() }
+        .distinctUntilChanged()
+        .flatMapLatest { query ->
+            if (!isFarmerPrivacyQueryAllowed(query)) {
+                flowOf(emptyList())
+            } else {
+                repository.searchFarmersByAadhaarNameVillage(query)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val allFarmers: StateFlow<List<FarmerEntity>> = repository.observeAllFarmers()
@@ -167,6 +183,7 @@ class FarmerViewModel(private val repository: ProcurementRepository) : ViewModel
                 isEditMode = true,
                 step = 0,
                 aadhaarNumber = if (isPendingAadhaar(f.aadhaarNumber)) "" else f.aadhaarNumber,
+                hasExistingAadhaar = !isPendingAadhaar(f.aadhaarNumber),
                 farmerName = f.farmerName,
                 fatherOrHusbandName = f.fatherOrHusbandName,
                 mobileNumber = f.mobileNumber,
@@ -184,6 +201,7 @@ class FarmerViewModel(private val repository: ProcurementRepository) : ViewModel
                 bankName = f.bankName,
                 fullAccountNumber = f.fullAccountNumber,
                 confirmAccountNumber = f.fullAccountNumber,
+                hasExistingBankAccount = f.fullAccountNumber.isNotBlank(),
                 ifsc = f.ifsc,
                 branch = f.branch,
                 farmerPhotoPath = f.farmerPhotoPath,
@@ -245,6 +263,27 @@ class FarmerViewModel(private val repository: ProcurementRepository) : ViewModel
 
     fun updateForm(transform: (FarmerFormUiState) -> FarmerFormUiState) {
         _formState.update { transform(it).copy(errorMessage = null) }
+    }
+
+    fun beginReplaceAadhaar() {
+        _formState.update {
+            it.copy(
+                aadhaarNumber = "",
+                hasExistingAadhaar = false,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun beginReplaceBankAccount() {
+        _formState.update {
+            it.copy(
+                fullAccountNumber = "",
+                confirmAccountNumber = "",
+                hasExistingBankAccount = false,
+                errorMessage = null
+            )
+        }
     }
 
     fun goToStep(nextStep: Int) {

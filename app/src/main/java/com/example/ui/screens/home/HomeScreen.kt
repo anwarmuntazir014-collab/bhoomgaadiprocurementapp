@@ -117,8 +117,8 @@ fun HomeScreen(
                 Spacer(Modifier.height(4.dp))
 
                 HomeMenuButton(
-                    text = strings.farmerDirectory,
-                    icon = Icons.Filled.Groups,
+                    text = strings.searchFarmer,
+                    icon = Icons.Filled.Search,
                     containerColor = BhoomgaadiDarkGreen,
                     contentColor = Color.White,
                     badgeText = if (farmerCount > 0) farmerCount.toString() else null,

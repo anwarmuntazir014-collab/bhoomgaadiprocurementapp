@@ -279,7 +279,7 @@ fun ReceiptPreviewScreen(
 
                         Spacer(Modifier.height(8.dp))
                         ReceiptMetaLine(strings.farmerNameLabel, h.farmerNameSnapshot)
-                        ReceiptMetaLine(strings.aadhaar12Digit, formatAadhaarSpaced(h.farmerAadhaarSnapshot))
+                        ReceiptMetaLine(strings.aadhaar12Digit, maskAadhaar(h.farmerAadhaarSnapshot))
                         ReceiptMetaLine("${strings.village} / ${strings.block}", "${h.farmerVillageSnapshot}, ${h.farmerBlockSnapshot}")
                         ReceiptMetaLine(strings.locationLabel, h.locationNameSnapshot)
                         ReceiptMetaLine(strings.godownLabel, h.godownNameSnapshot)

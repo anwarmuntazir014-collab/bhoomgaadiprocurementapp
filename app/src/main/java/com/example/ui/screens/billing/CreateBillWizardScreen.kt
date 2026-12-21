@@ -279,17 +279,17 @@ private fun FindFarmerStep(
 ) {
     val strings = LocalAppStrings.current
     val isHindi = strings.language == AppLanguage.HINDI
-    var showQuickDirectory by remember { mutableStateOf(false) }
+    val hasValidQuery = remember(aadhaarInput) { isFarmerPrivacyQueryAllowed(aadhaarInput) }
 
     SectionCard {
-        Text(strings.enterAadhaar, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(strings.searchFarmer, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(
             value = aadhaarInput,
-            onValueChange = { onAadhaarChange(it.filter { c -> c.isDigit() || c == ' ' }.take(14)) },
-            placeholder = { Text("1234 5678 9012") },
-            leadingIcon = { Icon(Icons.Filled.CreditCard, contentDescription = null) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            onValueChange = { onAadhaarChange(it.take(50)) },
+            placeholder = { Text(strings.directorySearchPlaceholder) },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
             singleLine = true,
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier
@@ -303,7 +303,16 @@ private fun FindFarmerStep(
             color = BhoomgaadiDarkGreen,
             testTag = "bill_search_farmer_btn",
             modifier = Modifier.fillMaxWidth(),
-            onClick = onSearch
+            onClick = {
+                val digits = aadhaarInput.filter { it.isDigit() }
+                if (isNumericSearchQuery(aadhaarInput) && digits.length == 12) {
+                    onSearch()
+                } else if (matchingFarmers.size == 1) {
+                    onSelectFarmer(matchingFarmers.first())
+                } else {
+                    onSearch()
+                }
+            }
         )
         Spacer(Modifier.height(12.dp))
         Surface(
@@ -313,9 +322,9 @@ private fun FindFarmerStep(
         ) {
             Text(
                 text = if (isHindi) {
-                    "ऑफ़लाइन डेटाबेस में किसान खोजने के लिए 12-अंकों का आधार नंबर दर्ज करें। मास्टर डेटा के किसान तुरंत लोड हो जाते हैं।"
+                    "गोपनीयता के लिए किसान सूची छिपी है। मिलान किए गए किसान खोजने के लिए आधार नंबर (कम से कम 4 अंक), नाम या गाँव (कम से कम 3 अक्षर) दर्ज करें।"
                 } else {
-                    "Enter 12-digit Aadhaar number to search for farmer in the offline database. Existing Master Data farmers load instantly without re-registration."
+                    "Farmer directory is hidden for privacy. Enter Aadhaar number (at least 4 digits), Name, or Village (at least 3 letters) to show matching records."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
@@ -339,8 +348,8 @@ private fun FindFarmerStep(
                 Icon(Icons.Filled.PersonOff, contentDescription = null, tint = DangerRed, modifier = Modifier.size(34.dp))
                 Text(strings.farmerNotFound, fontWeight = FontWeight.Bold, color = DangerRed)
                 Text(
-                    if (isHindi) "आधार ${formatAadhaarSpaced(farmerNotFoundAadhaar)} से कोई किसान नहीं मिला।"
-                    else "No farmer found for Aadhaar ${formatAadhaarSpaced(farmerNotFoundAadhaar)}.",
+                    if (isHindi) "आधार ${maskAadhaar(farmerNotFoundAadhaar)} से कोई किसान नहीं मिला।"
+                    else "No farmer found for Aadhaar ${maskAadhaar(farmerNotFoundAadhaar)}.",
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center
                 )
@@ -356,29 +365,12 @@ private fun FindFarmerStep(
         }
     }
 
-    OutlinedButton(
-        onClick = { showQuickDirectory = !showQuickDirectory },
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .testTag("bill_toggle_farmer_list"),
-        shape = RoundedCornerShape(10.dp)
-    ) {
-        Icon(Icons.Filled.Groups, contentDescription = null)
-        Spacer(Modifier.width(8.dp))
-        Text(
-            if (showQuickDirectory) {
-                if (isHindi) "किसान सूची छिपाएं" else "Hide Farmer Directory"
-            } else {
-                if (isHindi) "दर्ज किसानों में से चुनें (${matchingFarmers.size})" else "Select from Registered Farmers (${matchingFarmers.size})"
-            }
-        )
-    }
-
-    if (showQuickDirectory) {
-        SectionCard(title = if (isHindi) "चुनने के लिए किसान पर टैप करें" else "Tap Farmer to Select") {
+    if (hasValidQuery) {
+        SectionCard(
+            title = if (isHindi) "मिलान किए गए किसान (${matchingFarmers.size})" else "Matching Farmers (${matchingFarmers.size})"
+        ) {
             if (matchingFarmers.isEmpty()) {
-                Text(strings.noFarmersHint, color = TextSecondary)
+                Text(strings.noMatchingFarmers, color = TextSecondary)
             } else {
                 matchingFarmers.take(15).forEach { farmer ->
                     Surface(
@@ -397,7 +389,7 @@ private fun FindFarmerStep(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(farmer.farmerName, fontWeight = FontWeight.Bold)
                                 Text(
-                                    "${formatAadhaarSpaced(farmer.aadhaarNumber, if (isHindi) "आधार लंबित" else "Aadhaar Pending")} • ${farmer.village}, ${farmer.block}",
+                                    "${maskAadhaar(farmer.aadhaarNumber, if (isHindi) "आधार लंबित" else "Aadhaar Pending")} • ${farmer.village}, ${farmer.block}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (isPendingAadhaar(farmer.aadhaarNumber)) ProcurementOrange else TextSecondary
                                 )
@@ -481,7 +473,7 @@ private fun VerifyFarmerStep(
 
     KeyValueTable(
         rows = listOf(
-            strings.aadhaar12Digit to formatAadhaarSpaced(
+            strings.aadhaar12Digit to maskAadhaar(
                 farmer.aadhaarNumber,
                 if (isHindi) "आधार लंबित" else "Aadhaar Pending"
             ),
@@ -494,7 +486,7 @@ private fun VerifyFarmerStep(
             strings.membershipStatusLabel to farmer.membershipStatus.labelFor(strings.language),
             strings.memberCodeLabel to farmer.bmgdMemberCode,
             strings.bankNameLabel to farmer.bankName,
-            strings.accountNumberLabel to farmer.fullAccountNumber,
+            strings.accountNumberLabel to maskBankAccount(farmer.fullAccountNumber, strings.noBankAdded),
             strings.ifscCodeLabel to farmer.ifsc
         )
     )
@@ -627,7 +619,7 @@ private fun BillInfoStep(
             Column(modifier = Modifier.padding(12.dp)) {
                 Text("${if (isHindi) "किसान" else "Farmer"}: ${farmer.farmerName}", fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen)
                 Text(
-                    "${if (isHindi) "आधार" else "Aadhaar"}: ${formatAadhaarSpaced(farmer.aadhaarNumber, if (isHindi) "लंबित" else "Pending")} • ${farmer.village}, ${farmer.block}" +
+                    "${if (isHindi) "आधार" else "Aadhaar"}: ${maskAadhaar(farmer.aadhaarNumber, if (isHindi) "लंबित" else "Pending")} • ${farmer.village}, ${farmer.block}" +
                         if (farmer.bmgdMemberCode.isNotBlank()) " • ${farmer.bmgdMemberCode}" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
@@ -816,7 +808,7 @@ private fun AddItemStep(
             Column(modifier = Modifier.padding(12.dp)) {
                 Text("${if (isHindi) "किसान" else "Farmer"}: ${farmer.farmerName}", fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen)
                 Text(
-                    "${if (isHindi) "आधार" else "Aadhaar"}: ${formatAadhaarSpaced(farmer.aadhaarNumber, if (isHindi) "लंबित" else "Pending")}  |  ${strings.village}: ${farmer.village}",
+                    "${if (isHindi) "आधार" else "Aadhaar"}: ${maskAadhaar(farmer.aadhaarNumber, if (isHindi) "लंबित" else "Pending")}  |  ${strings.village}: ${farmer.village}",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -1009,7 +1001,7 @@ private fun ItemsListStep(
             Column(modifier = Modifier.padding(12.dp)) {
                 Text("${if (isHindi) "किसान" else "Farmer"}: ${farmer.farmerName}", fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen)
                 Text(
-                    "${if (isHindi) "आधार" else "Aadhaar"}: ${formatAadhaarSpaced(farmer.aadhaarNumber, if (isHindi) "लंबित" else "Pending")}  |  ${strings.village}: ${farmer.village}",
+                    "${if (isHindi) "आधार" else "Aadhaar"}: ${maskAadhaar(farmer.aadhaarNumber, if (isHindi) "लंबित" else "Pending")}  |  ${strings.village}: ${farmer.village}",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -1149,7 +1141,7 @@ private fun MembershipStep(
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("${if (isHindi) "किसान" else "Farmer"}: ${farmer?.farmerName.orEmpty()}", fontWeight = FontWeight.Bold, color = BhoomgaadiDarkGreen)
             Text(
-                "${if (isHindi) "आधार" else "Aadhaar"}: ${formatAadhaarSpaced(farmer?.aadhaarNumber.orEmpty(), if (isHindi) "लंबित" else "Pending")}",
+                "${if (isHindi) "आधार" else "Aadhaar"}: ${maskAadhaar(farmer?.aadhaarNumber.orEmpty(), if (isHindi) "लंबित" else "Pending")}",
                 style = MaterialTheme.typography.bodySmall
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1281,7 +1273,7 @@ private fun BillSummaryStep(
             rows = listOf(
                 strings.billNumber to billNoPreview,
                 strings.dateLabel to formatShortDate(draft.procurementDateMillis),
-                strings.aadhaar12Digit to formatAadhaarSpaced(
+                strings.aadhaar12Digit to maskAadhaar(
                     farmer?.aadhaarNumber.orEmpty(),
                     if (isHindi) "आधार लंबित" else "Aadhaar Pending"
                 ),
@@ -1442,7 +1434,7 @@ private fun BillCreatedSuccessStep(
                 strings.billNumber to h.billNumber,
                 strings.dateLabel to formatShortDate(h.billDateMillis),
                 strings.farmerNameLabel to h.farmerNameSnapshot,
-                strings.aadhaar12Digit to formatAadhaarSpaced(
+                strings.aadhaar12Digit to maskAadhaar(
                     h.farmerAadhaarSnapshot,
                     if (strings.language == AppLanguage.HINDI) "आधार लंबित" else "Aadhaar Pending"
                 ),
