@@ -137,6 +137,11 @@ class AuthViewModel(private val repository: ProcurementRepository) : ViewModel()
                             lockoutSecondsRemaining = 0
                         )
                     }
+                    if (repository.prefs.isDriveConfigured) {
+                        viewModelScope.launch {
+                            repository.syncMastersFromSheet(user.displayName)
+                        }
+                    }
                 },
                 onFailure = { err ->
                     val lockSec = repository.getLoginLockoutRemainingSeconds()

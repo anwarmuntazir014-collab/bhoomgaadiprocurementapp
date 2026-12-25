@@ -7,6 +7,7 @@ import com.example.data.local.entities.*
 import com.example.data.repository.ProcurementRepository
 import com.example.domain.model.BillDraft
 import com.example.domain.model.BillDraftLineItem
+import com.example.domain.model.MembershipPaymentMode
 import com.example.domain.model.MembershipStatus
 import com.example.ui.components.isFarmerPrivacyQueryAllowed
 import com.example.ui.components.isPendingAadhaar
@@ -154,6 +155,8 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
     fun preselectFarmerById(farmerUuid: String) {
         viewModelScope.launch {
             val farmer = repository.getFarmerByUuid(farmerUuid) ?: return@launch
+            val autoDeduct = farmer.membershipStatus == MembershipStatus.NON_MEMBER &&
+                farmer.membershipPaymentMode == MembershipPaymentMode.DEDUCT_FROM_PRODUCE.name
             _uiState.update { state ->
                 state.copy(
                     step = BillWizardStep.BILL_INFO,
@@ -162,6 +165,7 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
                     farmerNotFoundAadhaar = null,
                     draft = state.draft.copy(
                         selectedFarmer = farmer,
+                        membershipEnrolled = autoDeduct,
                         membershipFeeInr = repository.prefs.membershipFeeInr
                     ),
                     errorMessage = null
@@ -183,11 +187,17 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
         viewModelScope.launch {
             val farmer = repository.getFarmerByAadhaar(digits)
             if (farmer != null) {
+                val autoDeduct = farmer.membershipStatus == MembershipStatus.NON_MEMBER &&
+                    farmer.membershipPaymentMode == MembershipPaymentMode.DEDUCT_FROM_PRODUCE.name
                 _uiState.update {
                     it.copy(
                         step = BillWizardStep.VERIFY_FARMER,
                         farmerNotFoundAadhaar = null,
-                        draft = it.draft.copy(selectedFarmer = farmer),
+                        draft = it.draft.copy(
+                            selectedFarmer = farmer,
+                            membershipEnrolled = autoDeduct,
+                            membershipFeeInr = repository.prefs.membershipFeeInr
+                        ),
                         errorMessage = null
                     )
                 }
@@ -200,12 +210,18 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
     }
 
     fun selectFarmerFromList(farmer: FarmerEntity) {
+        val autoDeduct = farmer.membershipStatus == MembershipStatus.NON_MEMBER &&
+            farmer.membershipPaymentMode == MembershipPaymentMode.DEDUCT_FROM_PRODUCE.name
         _uiState.update {
             it.copy(
                 step = BillWizardStep.VERIFY_FARMER,
                 aadhaarInput = if (isPendingAadhaar(farmer.aadhaarNumber)) "" else farmer.aadhaarNumber,
                 farmerNotFoundAadhaar = null,
-                draft = it.draft.copy(selectedFarmer = farmer),
+                draft = it.draft.copy(
+                    selectedFarmer = farmer,
+                    membershipEnrolled = autoDeduct,
+                    membershipFeeInr = repository.prefs.membershipFeeInr
+                ),
                 errorMessage = null
             )
         }

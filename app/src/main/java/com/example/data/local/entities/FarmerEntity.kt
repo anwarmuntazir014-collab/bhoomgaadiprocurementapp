@@ -24,6 +24,8 @@ data class FarmerEntity(
     val cluster: String,
     val shgName: String,
     val membershipStatus: MembershipStatus,
+    val membershipPaymentMode: String = "",
+    val aadhaarConsentGiven: Boolean = false,
     val bmgdMemberCode: String,
     val bankAccountType: BankAccountType,
     val relativeRelationship: RelativeRelationship?,

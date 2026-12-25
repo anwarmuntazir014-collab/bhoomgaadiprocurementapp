@@ -20,11 +20,12 @@ import com.example.data.local.entities.*
         ProductEntity::class,
         LocationEntity::class,
         GodownEntity::class,
+        BankBranchEntity::class,
         BillHeaderEntity::class,
         BillItemEntity::class,
         AuditLogEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -129,6 +130,26 @@ abstract class BhoomgaadiDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE Farmers ADD COLUMN membershipPaymentMode TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE Farmers ADD COLUMN aadhaarConsentGiven INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS BankBranches (
+                        branchId TEXT NOT NULL PRIMARY KEY,
+                        bankName TEXT NOT NULL,
+                        branchName TEXT NOT NULL,
+                        ifscCode TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_BankBranches_ifscCode ON BankBranches (ifscCode)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_BankBranches_bankName ON BankBranches (bankName)")
+            }
+        }
+
         fun getInstance(context: Context): BhoomgaadiDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: buildDatabase(context.applicationContext).also { INSTANCE = it }
@@ -148,7 +169,7 @@ abstract class BhoomgaadiDatabase : RoomDatabase() {
                 BhoomgaadiDatabase::class.java,
                 DB_NAME
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
         }
 
@@ -246,6 +267,48 @@ abstract class BhoomgaadiDatabase : RoomDatabase() {
                           AND NOT EXISTS (SELECT 1 FROM Farmers WHERE LOWER(block) = LOWER(Blocks.blockName))
                         """.trimIndent(),
                         arrayOf(id, id)
+                    )
+                }
+
+                // Also clean up any unreferenced English default cluster/block names left from older builds
+                val legacyVillageNames = listOf("muchnar", "gatam", "parcheli", "kumharas", "jawanga", "nakulnar")
+                legacyVillageNames.forEach { name ->
+                    sqlite.execSQL(
+                        """
+                        DELETE FROM Villages
+                        WHERE LOWER(TRIM(villageName)) = ?
+                          AND NOT EXISTS (SELECT 1 FROM Farmers WHERE LOWER(TRIM(village)) = ?)
+                        """.trimIndent(),
+                        arrayOf(name, name)
+                    )
+                }
+
+                val legacyClusterNames = listOf(
+                    "general cluster", "muchnar cluster", "gatam cluster", "parcheli cluster",
+                    "kumharas cluster", "jawanga cluster", "nakulnar cluster", "cluster 1", "cluster 2"
+                )
+                legacyClusterNames.forEach { name ->
+                    sqlite.execSQL(
+                        """
+                        DELETE FROM Clusters
+                        WHERE LOWER(TRIM(clusterName)) = ?
+                          AND NOT EXISTS (SELECT 1 FROM Villages WHERE clusterId = Clusters.clusterId)
+                          AND NOT EXISTS (SELECT 1 FROM Farmers WHERE LOWER(TRIM(cluster)) = ?)
+                        """.trimIndent(),
+                        arrayOf(name, name)
+                    )
+                }
+
+                val legacyBlockNames = listOf("katekalyan", "dantewada", "geedam", "kuakonda")
+                legacyBlockNames.forEach { name ->
+                    sqlite.execSQL(
+                        """
+                        DELETE FROM Blocks
+                        WHERE LOWER(TRIM(blockName)) = ?
+                          AND NOT EXISTS (SELECT 1 FROM Clusters WHERE blockId = Blocks.blockId)
+                          AND NOT EXISTS (SELECT 1 FROM Farmers WHERE LOWER(TRIM(block)) = ?)
+                        """.trimIndent(),
+                        arrayOf(name, name)
                     )
                 }
                 sqlite.setTransactionSuccessful()

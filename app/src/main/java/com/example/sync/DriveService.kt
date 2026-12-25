@@ -19,6 +19,39 @@ data class RemoteAuthUser(
     val isActive: Boolean
 )
 
+data class RemoteMasterItem(
+    val name: String,
+    val ratePerKg: Double,
+    val isActive: Boolean,
+    val displayOrder: Int
+)
+
+data class RemoteLocationGodown(
+    val locationName: String,
+    val godownName: String,
+    val isActive: Boolean
+)
+
+data class RemoteGeoRow(
+    val block: String,
+    val cluster: String,
+    val village: String
+)
+
+data class RemoteBankBranch(
+    val bankName: String,
+    val branchName: String,
+    val ifscCode: String
+)
+
+data class RemoteMasterData(
+    val sheetName: String = "Bhoomgaadi_Master_Data",
+    val items: List<RemoteMasterItem> = emptyList(),
+    val locationsGodowns: List<RemoteLocationGodown> = emptyList(),
+    val geo: List<RemoteGeoRow> = emptyList(),
+    val bankBranches: List<RemoteBankBranch> = emptyList()
+)
+
 /**
  * Permanent, zero-expiry Google Drive & Authorized-Users client backed by the user's own
  * Google Apps Script Web App. Enforces HTTPS-only connections to Google Apps Script hosts and
@@ -70,10 +103,11 @@ class DriveService {
         }
         val folderName = json.optString("folderName", "Google Drive")
         val usersReady = json.optBoolean("authSheetReady", false)
-        if (usersReady) {
-            "Connected to \"$folderName\" (Drive + Authorized Users Sheet)!"
-        } else {
-            "Connected to \"$folderName\"!"
+        val mastersReady = json.optBoolean("masterSheetReady", false)
+        when {
+            usersReady && mastersReady -> "Connected to \"$folderName\" (Drive + Users + Master Lists Sheet)!"
+            usersReady -> "Connected to \"$folderName\" (Drive + Authorized Users Sheet)!"
+            else -> "Connected to \"$folderName\"!"
         }
     }
 
@@ -209,6 +243,174 @@ class DriveService {
             throw IllegalStateException(json.optString("error", "Drive upload failed."))
         }
         json.optString("fileId", "uploaded")
+    }
+
+    fun pullMasterData(
+        webhookUrl: String,
+        secret: String,
+        rootFolderId: String
+    ): Result<RemoteMasterData> = runCatching {
+        val validUrl = validateWebhookUrl(webhookUrl)
+        if (secret.isBlank()) {
+            throw IllegalStateException("Center Sync Secret Key is not configured.")
+        }
+        val payload = JSONObject().apply {
+            put("action", "masters_pull")
+            put("secret", secret.trim())
+            put("rootFolderId", rootFolderId.trim())
+        }.toString()
+
+        val json = postJson(validUrl, payload)
+        if (!json.optBoolean("ok", false)) {
+            val err = json.optString("error", "Could not fetch dropdown lists from Google Sheet.")
+            if (err.contains("Unknown action", ignoreCase = true)) {
+                throw IllegalStateException("Please update your Google Apps Script with the latest code to enable Master Data Sheet sync.")
+            }
+            throw IllegalStateException(err)
+        }
+
+        val items = mutableListOf<RemoteMasterItem>()
+        val itemsArr = json.optJSONArray("items") ?: JSONArray()
+        for (i in 0 until itemsArr.length()) {
+            val obj = itemsArr.optJSONObject(i) ?: continue
+            val name = obj.optString("name", "").trim()
+            val rate = obj.optDouble("ratePerKg", 0.0)
+            if (name.isBlank() || rate <= 0.0 || rate.isNaN()) continue
+            items.add(
+                RemoteMasterItem(
+                    name = name,
+                    ratePerKg = rate,
+                    isActive = obj.optBoolean("active", true),
+                    displayOrder = obj.optInt("displayOrder", i + 1).coerceAtLeast(1)
+                )
+            )
+        }
+
+        val locGodowns = mutableListOf<RemoteLocationGodown>()
+        val locArr = json.optJSONArray("locationsGodowns") ?: JSONArray()
+        for (i in 0 until locArr.length()) {
+            val obj = locArr.optJSONObject(i) ?: continue
+            val loc = obj.optString("locationName", "").trim()
+            if (loc.isBlank()) continue
+            locGodowns.add(
+                RemoteLocationGodown(
+                    locationName = loc,
+                    godownName = obj.optString("godownName", "").trim(),
+                    isActive = obj.optBoolean("active", true)
+                )
+            )
+        }
+
+        val geoRows = mutableListOf<RemoteGeoRow>()
+        val geoArr = json.optJSONArray("geo") ?: JSONArray()
+        for (i in 0 until geoArr.length()) {
+            val obj = geoArr.optJSONObject(i) ?: continue
+            val block = obj.optString("block", "").trim()
+            if (block.isBlank()) continue
+            geoRows.add(
+                RemoteGeoRow(
+                    block = block,
+                    cluster = obj.optString("cluster", "").trim(),
+                    village = obj.optString("village", "").trim()
+                )
+            )
+        }
+
+        val banks = mutableListOf<RemoteBankBranch>()
+        val bankArr = json.optJSONArray("bankBranches") ?: JSONArray()
+        for (i in 0 until bankArr.length()) {
+            val obj = bankArr.optJSONObject(i) ?: continue
+            val bankName = obj.optString("bankName", "").trim()
+            val branchName = obj.optString("branchName", "").trim()
+            val ifsc = obj.optString("ifscCode", "").trim().uppercase().filter { it.isLetterOrDigit() }
+            if (bankName.isBlank() || branchName.isBlank() || ifsc.length != 11) continue
+            banks.add(RemoteBankBranch(bankName, branchName, ifsc))
+        }
+
+        RemoteMasterData(
+            sheetName = json.optString("sheetName", "Bhoomgaadi_Master_Data"),
+            items = items,
+            locationsGodowns = locGodowns,
+            geo = geoRows,
+            bankBranches = banks
+        )
+    }
+
+    fun pushMasterData(
+        webhookUrl: String,
+        secret: String,
+        rootFolderId: String,
+        data: RemoteMasterData
+    ): Result<String> = runCatching {
+        val validUrl = validateWebhookUrl(webhookUrl)
+        if (secret.isBlank()) {
+            throw IllegalStateException("Center Sync Secret Key is not configured.")
+        }
+        val itemsArr = JSONArray().apply {
+            data.items.forEach {
+                put(
+                    JSONObject().apply {
+                        put("name", it.name)
+                        put("ratePerKg", it.ratePerKg)
+                        put("active", it.isActive)
+                        put("displayOrder", it.displayOrder)
+                    }
+                )
+            }
+        }
+        val locArr = JSONArray().apply {
+            data.locationsGodowns.forEach {
+                put(
+                    JSONObject().apply {
+                        put("locationName", it.locationName)
+                        put("godownName", it.godownName)
+                        put("active", it.isActive)
+                    }
+                )
+            }
+        }
+        val geoArr = JSONArray().apply {
+            data.geo.forEach {
+                put(
+                    JSONObject().apply {
+                        put("block", it.block)
+                        put("cluster", it.cluster)
+                        put("village", it.village)
+                    }
+                )
+            }
+        }
+        val bankArr = JSONArray().apply {
+            data.bankBranches.forEach {
+                put(
+                    JSONObject().apply {
+                        put("bankName", it.bankName)
+                        put("branchName", it.branchName)
+                        put("ifscCode", it.ifscCode)
+                    }
+                )
+            }
+        }
+
+        val payload = JSONObject().apply {
+            put("action", "masters_push")
+            put("secret", secret.trim())
+            put("rootFolderId", rootFolderId.trim())
+            put("items", itemsArr)
+            put("locationsGodowns", locArr)
+            put("geo", geoArr)
+            put("bankBranches", bankArr)
+        }.toString()
+
+        val json = postJson(validUrl, payload)
+        if (!json.optBoolean("ok", false)) {
+            val err = json.optString("error", "Could not upload dropdown lists to Google Sheet.")
+            if (err.contains("Unknown action", ignoreCase = true)) {
+                throw IllegalStateException("Please update your Google Apps Script with the latest code to enable Master Data Sheet sync.")
+            }
+            throw IllegalStateException(err)
+        }
+        json.optString("sheetName", "Bhoomgaadi_Master_Data")
     }
 
     private fun parseRemoteUser(obj: JSONObject): RemoteAuthUser {

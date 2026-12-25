@@ -50,3 +50,19 @@ data class GodownEntity(
     val createdAt: Long,
     val updatedAt: Long
 )
+
+@Entity(
+    tableName = "BankBranches",
+    indices = [
+        Index(value = ["ifscCode"], unique = true),
+        Index(value = ["bankName"])
+    ]
+)
+data class BankBranchEntity(
+    @PrimaryKey val branchId: String,
+    val bankName: String,
+    val branchName: String,
+    val ifscCode: String,
+    val createdAt: Long
+)
+

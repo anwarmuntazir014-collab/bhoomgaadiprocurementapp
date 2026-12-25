@@ -6,8 +6,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.entities.*
 import com.example.data.repository.ProcurementRepository
 import com.example.domain.model.RecordStatus
+import com.example.sync.MasterSyncSummary
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -32,7 +35,52 @@ class SettingsViewModel(private val repository: ProcurementRepository) : ViewMod
     val villages: StateFlow<List<VillageEntity>> = repository.observeAllVillages()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val bankBranches: StateFlow<List<BankBranchEntity>> = repository.observeAllBankBranches()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _isSyncingMasters = MutableStateFlow(false)
+    val isSyncingMasters: StateFlow<Boolean> = _isSyncingMasters.asStateFlow()
+
+    private val _lastMasterSyncTs = MutableStateFlow(repository.prefs.lastMasterSyncTimestamp)
+    val lastMasterSyncTs: StateFlow<Long> = _lastMasterSyncTs.asStateFlow()
+
+    private val _lastMasterSyncSummary = MutableStateFlow(repository.prefs.lastMasterSyncSummary)
+    val lastMasterSyncSummary: StateFlow<String> = _lastMasterSyncSummary.asStateFlow()
+
     val prefs get() = repository.prefs
+
+    fun refreshMasterSyncMeta() {
+        _lastMasterSyncTs.value = prefs.lastMasterSyncTimestamp
+        _lastMasterSyncSummary.value = prefs.lastMasterSyncSummary
+    }
+
+    fun syncMastersFromSheet(
+        actorName: String,
+        onResult: (Result<MasterSyncSummary>) -> Unit
+    ) {
+        if (_isSyncingMasters.value) return
+        viewModelScope.launch {
+            _isSyncingMasters.value = true
+            val res = repository.syncMastersFromSheet(actorName)
+            _isSyncingMasters.value = false
+            refreshMasterSyncMeta()
+            onResult(res)
+        }
+    }
+
+    fun pushMastersToSheet(
+        actor: UserEntity,
+        onResult: (Result<MasterSyncSummary>) -> Unit
+    ) {
+        if (_isSyncingMasters.value) return
+        viewModelScope.launch {
+            _isSyncingMasters.value = true
+            val res = repository.pushMastersToSheet(actor)
+            _isSyncingMasters.value = false
+            refreshMasterSyncMeta()
+            onResult(res)
+        }
+    }
 
     fun saveCenterSettings(
         deviceCode: String,
@@ -160,6 +208,21 @@ class SettingsViewModel(private val repository: ProcurementRepository) : ViewMod
 
     fun deleteVillage(villageId: String) {
         viewModelScope.launch { repository.deleteVillage(villageId) }
+    }
+
+    fun addBankBranch(
+        bankName: String,
+        branchName: String,
+        ifscCode: String,
+        onResult: (Result<BankBranchEntity>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            onResult(repository.addBankBranch(bankName, branchName, ifscCode))
+        }
+    }
+
+    fun deleteBankBranch(branchId: String) {
+        viewModelScope.launch { repository.deleteBankBranch(branchId) }
     }
 
     class Factory(private val repository: ProcurementRepository) : ViewModelProvider.Factory {

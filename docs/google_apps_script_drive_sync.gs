@@ -11,13 +11,17 @@
  * 5. Click "Deploy" -> "Manage deployments" -> Edit (pencil) -> Version: "New version" -> "Deploy"
  *    (keeps the exact same Web App URL! If creating fresh: New deployment -> Web app ->
  *     Execute as: Me, Who has access: Anyone).
- * 6. On first run, this script auto-creates a Google Sheet named "Bhoomgaadi_Authorized_Users"
- *    inside your root Drive folder with columns:
- *      MobileNumber | Name | Role | Password | Active | UpdatedAt
- *    Add your approved Admins & Officers directly in that Sheet!
- *      - Role: ADMIN or OFFICER
- *      - Password: at least 6 characters (never returned to the app)
- *      - Active: YES or NO (set NO anytime to block an officer remotely)
+ * 6. On first run, this script auto-creates TWO Google Sheets inside your root Drive folder:
+ *    a) "Bhoomgaadi_Authorized_Users" (tab: Authorized_Users)
+ *       Columns: MobileNumber | Name | Role | Password | Active | UpdatedAt
+ *       - Role: ADMIN or OFFICER
+ *       - Password: at least 6 characters (never returned to the app)
+ *       - Active: YES or NO (set NO anytime to block an officer remotely)
+ *    b) "Bhoomgaadi_Master_Data" (4 tabs for dropdown lists synced to all devices):
+ *       - Items:             ItemName | RatePerKg | Active | DisplayOrder
+ *       - Locations_Godowns: LocationName | GodownName | Active
+ *       - Geo_Hierarchy:     Block | Cluster | Village
+ *       - Bank_Branches:     BankName | BranchName | IFSCCode
  */
 
 const SYNC_SECRET = "CHANGE_TO_YOUR_SECRET_KEY";
@@ -25,6 +29,11 @@ const DEFAULT_ROOT_FOLDER_ID = "";
 const DEFAULT_ROOT_FOLDER_NAME = "Bhoomgaadi_Procurement_Sync";
 const AUTH_SHEET_FILE_NAME = "Bhoomgaadi_Authorized_Users";
 const AUTH_TAB_NAME = "Authorized_Users";
+const MASTER_SHEET_FILE_NAME = "Bhoomgaadi_Master_Data";
+const TAB_ITEMS = "Items";
+const TAB_LOCATIONS_GODOWNS = "Locations_Godowns";
+const TAB_GEO = "Geo_Hierarchy";
+const TAB_BANKS = "Bank_Branches";
 const ALLOWED_MIME_TYPES = [
   "application/pdf",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -40,8 +49,10 @@ const MAX_DECODED_BYTES = 20 * 1024 * 1024; // 20 MB
  */
 function setupSheet() {
   const rootFolder = resolveRootFolder("");
-  const sheet = getOrCreateAuthSheet(rootFolder);
-  Logger.log("Ready! Sheet URL: " + sheet.getParent().getUrl());
+  const authSheet = getOrCreateAuthSheet(rootFolder);
+  const masterSs = getOrCreateMasterSpreadsheet(rootFolder);
+  Logger.log("Ready! Authorized Users Sheet URL: " + authSheet.getParent().getUrl());
+  Logger.log("Ready! Master Data Sheet URL: " + masterSs.getUrl());
 }
 
 function doPost(e) {
@@ -63,11 +74,14 @@ function doPost(e) {
 
     if (action === "ping") {
       getOrCreateAuthSheet(rootFolder);
+      const masterSs = getOrCreateMasterSpreadsheet(rootFolder);
       return jsonResponse({
         ok: true,
         folderId: rootFolder.getId(),
         folderName: rootFolder.getName(),
-        authSheetReady: true
+        authSheetReady: true,
+        masterSheetReady: !!masterSs,
+        masterSheetUrl: masterSs.getUrl()
       });
     }
 
@@ -205,6 +219,155 @@ function doPost(e) {
       });
     }
 
+    if (action === "masters_pull") {
+      const masterSs = getOrCreateMasterSpreadsheet(rootFolder);
+      const itemsSheet = masterSs.getSheetByName(TAB_ITEMS);
+      const locSheet = masterSs.getSheetByName(TAB_LOCATIONS_GODOWNS);
+      const geoSheet = masterSs.getSheetByName(TAB_GEO);
+      const bankSheet = masterSs.getSheetByName(TAB_BANKS);
+
+      const items = [];
+      const itemRows = itemsSheet.getDataRange().getValues();
+      for (let i = 1; i < itemRows.length; i++) {
+        const name = String(itemRows[i][0] || "").trim();
+        const rate = parseFloat(itemRows[i][1]);
+        if (!name || isNaN(rate) || rate <= 0) continue;
+        const active = String(itemRows[i][2] === undefined ? "YES" : itemRows[i][2]).trim() === ""
+          ? true
+          : isTruthyActive(itemRows[i][2]);
+        const orderVal = parseInt(itemRows[i][3], 10);
+        items.push({
+          name: name,
+          ratePerKg: rate,
+          active: active,
+          displayOrder: isNaN(orderVal) || orderVal <= 0 ? i : orderVal
+        });
+      }
+
+      const locationsGodowns = [];
+      const locRows = locSheet.getDataRange().getValues();
+      for (let i = 1; i < locRows.length; i++) {
+        const locationName = String(locRows[i][0] || "").trim();
+        if (!locationName) continue;
+        const godownName = String(locRows[i][1] || "").trim();
+        const active = String(locRows[i][2] === undefined ? "YES" : locRows[i][2]).trim() === ""
+          ? true
+          : isTruthyActive(locRows[i][2]);
+        locationsGodowns.push({
+          locationName: locationName,
+          godownName: godownName,
+          active: active
+        });
+      }
+
+      const geo = [];
+      const geoRows = geoSheet.getDataRange().getValues();
+      for (let i = 1; i < geoRows.length; i++) {
+        const block = String(geoRows[i][0] || "").trim();
+        const cluster = String(geoRows[i][1] || "").trim();
+        const village = String(geoRows[i][2] || "").trim();
+        if (!block) continue;
+        geo.push({
+          block: block,
+          cluster: cluster,
+          village: village
+        });
+      }
+
+      const bankBranches = [];
+      const bankRows = bankSheet.getDataRange().getValues();
+      for (let i = 1; i < bankRows.length; i++) {
+        const bankName = String(bankRows[i][0] || "").trim();
+        const branchName = String(bankRows[i][1] || "").trim();
+        const ifscCode = String(bankRows[i][2] || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+        if (!bankName || !branchName || ifscCode.length !== 11) continue;
+        bankBranches.push({
+          bankName: bankName,
+          branchName: branchName,
+          ifscCode: ifscCode
+        });
+      }
+
+      return jsonResponse({
+        ok: true,
+        sheetName: MASTER_SHEET_FILE_NAME,
+        sheetUrl: masterSs.getUrl(),
+        items: items,
+        locationsGodowns: locationsGodowns,
+        geo: geo,
+        bankBranches: bankBranches
+      });
+    }
+
+    if (action === "masters_push") {
+      const masterSs = getOrCreateMasterSpreadsheet(rootFolder);
+      const items = Array.isArray(body.items) ? body.items : [];
+      const locationsGodowns = Array.isArray(body.locationsGodowns) ? body.locationsGodowns : [];
+      const geo = Array.isArray(body.geo) ? body.geo : [];
+      const bankBranches = Array.isArray(body.bankBranches) ? body.bankBranches : [];
+
+      replaceTabRows(
+        masterSs.getSheetByName(TAB_ITEMS),
+        ["ItemName", "RatePerKg", "Active", "DisplayOrder"],
+        items.map(function (it, idx) {
+          return [
+            String(it.name || "").trim(),
+            Number(it.ratePerKg || 0),
+            it.active === false ? "NO" : "YES",
+            Number(it.displayOrder || idx + 1)
+          ];
+        }).filter(function (r) { return r[0] && r[1] > 0; })
+      );
+
+      replaceTabRows(
+        masterSs.getSheetByName(TAB_LOCATIONS_GODOWNS),
+        ["LocationName", "GodownName", "Active"],
+        locationsGodowns.map(function (lg) {
+          return [
+            String(lg.locationName || "").trim(),
+            String(lg.godownName || "").trim(),
+            lg.active === false ? "NO" : "YES"
+          ];
+        }).filter(function (r) { return !!r[0]; })
+      );
+
+      replaceTabRows(
+        masterSs.getSheetByName(TAB_GEO),
+        ["Block", "Cluster", "Village"],
+        geo.map(function (g) {
+          return [
+            String(g.block || "").trim(),
+            String(g.cluster || "").trim(),
+            String(g.village || "").trim()
+          ];
+        }).filter(function (r) { return !!r[0]; })
+      );
+
+      replaceTabRows(
+        masterSs.getSheetByName(TAB_BANKS),
+        ["BankName", "BranchName", "IFSCCode"],
+        bankBranches.map(function (b) {
+          return [
+            String(b.bankName || "").trim(),
+            String(b.branchName || "").trim(),
+            String(b.ifscCode || "").trim().toUpperCase()
+          ];
+        }).filter(function (r) { return r[0] && r[1] && r[2].length === 11; })
+      );
+
+      return jsonResponse({
+        ok: true,
+        sheetName: MASTER_SHEET_FILE_NAME,
+        sheetUrl: masterSs.getUrl(),
+        uploadedCounts: {
+          items: items.length,
+          locationsGodowns: locationsGodowns.length,
+          geo: geo.length,
+          bankBranches: bankBranches.length
+        }
+      });
+    }
+
     return jsonResponse({ ok: false, error: "Unknown action: " + action });
   } catch (err) {
     return jsonResponse({ ok: false, error: String(err && err.message ? err.message : err) });
@@ -234,6 +397,55 @@ function getOrCreateAuthSheet(rootFolder) {
     sheet.getRange("A:A").setNumberFormat("@");
   }
   return sheet;
+}
+
+function getOrCreateMasterSpreadsheet(rootFolder) {
+  const files = rootFolder.getFilesByName(MASTER_SHEET_FILE_NAME);
+  let ss;
+  if (files.hasNext()) {
+    ss = SpreadsheetApp.openById(files.next().getId());
+  } else {
+    ss = SpreadsheetApp.create(MASTER_SHEET_FILE_NAME);
+    const createdFile = DriveApp.getFileById(ss.getId());
+    rootFolder.addFile(createdFile);
+    DriveApp.getRootFolder().removeFile(createdFile);
+  }
+  ensureMasterTab(ss, TAB_ITEMS, ["ItemName", "RatePerKg", "Active", "DisplayOrder"], true);
+  ensureMasterTab(ss, TAB_LOCATIONS_GODOWNS, ["LocationName", "GodownName", "Active"], false);
+  ensureMasterTab(ss, TAB_GEO, ["Block", "Cluster", "Village"], false);
+  ensureMasterTab(ss, TAB_BANKS, ["BankName", "BranchName", "IFSCCode"], false);
+  return ss;
+}
+
+function ensureMasterTab(ss, tabName, headers, renameDefaultSheet) {
+  let sheet = ss.getSheetByName(tabName);
+  if (!sheet) {
+    if (renameDefaultSheet && ss.getSheets().length === 1 && ss.getSheets()[0].getLastRow() === 0) {
+      sheet = ss.getSheets()[0];
+      sheet.setName(tabName);
+    } else {
+      sheet = ss.insertSheet(tabName);
+    }
+  }
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(headers);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight("bold");
+    sheet.setFrozenRows(1);
+    if (tabName === TAB_BANKS) {
+      sheet.getRange("C:C").setNumberFormat("@");
+    }
+  }
+  return sheet;
+}
+
+function replaceTabRows(sheet, headers, rows) {
+  sheet.clearContents();
+  sheet.appendRow(headers);
+  sheet.getRange(1, 1, 1, headers.length).setFontWeight("bold");
+  sheet.setFrozenRows(1);
+  if (rows.length > 0) {
+    sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+  }
 }
 
 function resolveRootFolder(overrideId) {

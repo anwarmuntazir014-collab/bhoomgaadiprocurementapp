@@ -83,6 +83,18 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean("default_masters_cleared_v1", false)
         set(value) = prefs.edit().putBoolean("default_masters_cleared_v1", value).apply()
 
+    var defaultMastersClearedV2: Boolean
+        get() = prefs.getBoolean("default_masters_cleared_v2", false)
+        set(value) = prefs.edit().putBoolean("default_masters_cleared_v2", value).apply()
+
+    var lastMasterSyncTimestamp: Long
+        get() = prefs.getLong("last_master_sync_ts", 0L)
+        set(value) = prefs.edit().putLong("last_master_sync_ts", value).apply()
+
+    var lastMasterSyncSummary: String
+        get() = prefs.getString("last_master_sync_summary", "") ?: ""
+        set(value) = prefs.edit().putString("last_master_sync_summary", value).apply()
+
     fun getLastBillSequence(year: Int = procurementYear): Int =
         prefs.getInt("last_seq_$year", 0)
 

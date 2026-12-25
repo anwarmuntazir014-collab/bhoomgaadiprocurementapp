@@ -38,9 +38,10 @@ class BhoomgaadiApp : Application() {
         appScope.launch {
             val db = BhoomgaadiDatabase.getInstance(this@BhoomgaadiApp)
             db.openHelper.writableDatabase
-            if (!appPreferences.defaultMastersCleared) {
+            if (!appPreferences.defaultMastersClearedV2) {
                 BhoomgaadiDatabase.clearUnusedLegacyDefaultMasters(db)
                 appPreferences.defaultMastersCleared = true
+                appPreferences.defaultMastersClearedV2 = true
             }
         }
         PeriodicDriveSyncWorker.schedule(this)

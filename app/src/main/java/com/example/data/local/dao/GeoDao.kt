@@ -15,6 +15,9 @@ interface GeoDao {
     @Query("SELECT * FROM Blocks ORDER BY blockName ASC")
     fun observeAllBlocks(): Flow<List<BlockEntity>>
 
+    @Query("SELECT * FROM Blocks ORDER BY blockName ASC")
+    suspend fun getAllBlocksOnce(): List<BlockEntity>
+
     @Query("SELECT * FROM Blocks WHERE LOWER(blockName) = LOWER(:name) LIMIT 1")
     suspend fun findBlockByName(name: String): BlockEntity?
 
@@ -30,6 +33,9 @@ interface GeoDao {
     // Clusters
     @Query("SELECT * FROM Clusters ORDER BY clusterName ASC")
     fun observeAllClusters(): Flow<List<ClusterEntity>>
+
+    @Query("SELECT * FROM Clusters ORDER BY clusterName ASC")
+    suspend fun getAllClustersOnce(): List<ClusterEntity>
 
     @Query("SELECT * FROM Clusters WHERE blockId = :blockId ORDER BY clusterName ASC")
     fun observeClustersForBlock(blockId: String): Flow<List<ClusterEntity>>
@@ -49,6 +55,9 @@ interface GeoDao {
     // Villages
     @Query("SELECT * FROM Villages ORDER BY villageName ASC")
     fun observeAllVillages(): Flow<List<VillageEntity>>
+
+    @Query("SELECT * FROM Villages ORDER BY villageName ASC")
+    suspend fun getAllVillagesOnce(): List<VillageEntity>
 
     @Query("SELECT * FROM Villages WHERE clusterId = :clusterId ORDER BY villageName ASC")
     fun observeVillagesForCluster(clusterId: String): Flow<List<VillageEntity>>

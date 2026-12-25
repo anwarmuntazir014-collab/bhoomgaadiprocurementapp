@@ -85,6 +85,14 @@ class PeriodicDriveSyncWorker(
             }
         }
 
+        // 1b) Silently refresh dropdown master lists (Items, Locations, Godowns, Geo, Banks) from Google Sheet
+        runCatching {
+            val masterRes = MasterDataSync.pullAndApply(db, prefs, driveService)
+            if (masterRes.isSuccess) {
+                summaryParts.add("Dropdown lists")
+            }
+        }
+
         // 2) Upload all pending or failed bill PDFs
         val pendingBills = db.billDao().getPendingUploadBills()
         for (bill in pendingBills) {

@@ -12,6 +12,8 @@ import com.example.export.FarmerImportSummary
 import com.example.pdf.BillPdfGenerator
 import com.example.sync.DriveService
 import com.example.sync.DriveUploadWorker
+import com.example.sync.MasterDataSync
+import com.example.sync.MasterSyncSummary
 import com.example.sync.PeriodicDriveSyncWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -522,7 +524,7 @@ class ProcurementRepository(
                 // Ensure selected Block -> Cluster -> Village exists in Geo tables
                 if (farmer.block.isNotBlank()) {
                     val blk = addBlock(farmer.block)
-                    val clsName = farmer.cluster.ifBlank { "General Cluster" }
+                    val clsName = farmer.cluster.ifBlank { "-" }
                     val cls = addCluster(blk.blockId, clsName)
                     if (farmer.village.isNotBlank()) {
                         addVillage(cls.clusterId, farmer.village)
@@ -597,6 +599,68 @@ class ProcurementRepository(
 
     suspend fun deleteGodown(godownId: String) = withContext(Dispatchers.IO) {
         db.masterDao().deleteGodown(godownId)
+    }
+
+    fun observeAllBankBranches(): Flow<List<BankBranchEntity>> = db.masterDao().observeAllBankBranches()
+
+    suspend fun addBankBranch(
+        bankName: String,
+        branchName: String,
+        ifscCode: String
+    ): Result<BankBranchEntity> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanBank = bankName.trim()
+            val cleanBranch = branchName.trim()
+            val cleanIfsc = ifscCode.trim().uppercase()
+            require(cleanBank.isNotEmpty()) { "Bank name is required." }
+            require(cleanBranch.isNotEmpty()) { "Branch name is required." }
+            require(cleanIfsc.length == 11) { "IFSC code must be exactly 11 characters." }
+            val existing = db.masterDao().findBankBranchByIfsc(cleanIfsc)
+            val entity = BankBranchEntity(
+                branchId = existing?.branchId ?: "bnk_${UUID.randomUUID().toString().take(8)}",
+                bankName = cleanBank,
+                branchName = cleanBranch,
+                ifscCode = cleanIfsc,
+                createdAt = existing?.createdAt ?: System.currentTimeMillis()
+            )
+            db.masterDao().upsertBankBranch(entity)
+            entity
+        }
+    }
+
+    suspend fun deleteBankBranch(branchId: String) = withContext(Dispatchers.IO) {
+        db.masterDao().deleteBankBranch(branchId)
+    }
+
+    suspend fun syncMastersFromSheet(actorName: String = prefs.operatorName): Result<MasterSyncSummary> {
+        val result = MasterDataSync.pullAndApply(db, prefs)
+        result.onSuccess { summary ->
+            logAudit(
+                actionType = AuditActionType.MASTERS_SYNCED,
+                entityType = "MasterData",
+                entityId = "sheet_pull",
+                summary = "Pulled from Google Sheet: ${summary.toDisplayString()}",
+                actorOverride = actorName
+            )
+        }
+        return result
+    }
+
+    suspend fun pushMastersToSheet(actor: UserEntity): Result<MasterSyncSummary> {
+        if (actor.role != UserRole.ADMIN) {
+            return Result.failure(SecurityException("Only Admin can upload master lists to Google Sheet."))
+        }
+        val result = MasterDataSync.collectAndPush(db, prefs)
+        result.onSuccess { summary ->
+            logAudit(
+                actionType = AuditActionType.MASTERS_SYNCED,
+                entityType = "MasterData",
+                entityId = "sheet_push",
+                summary = "Uploaded to Google Sheet: ${summary.toDisplayString()}",
+                actorOverride = actor.displayName
+            )
+        }
+        return result
     }
 
     // ==================== BILLS (CREATE, AUDITED EDIT, CANCEL) ====================

@@ -29,6 +29,14 @@ enum class MembershipStatus(val label: String, val hindiLabel: String) {
         if (language == AppLanguage.HINDI) hindiLabel else label
 }
 
+enum class MembershipPaymentMode(val label: String, val hindiLabel: String) {
+    CASH("Cash", "नकद"),
+    DEDUCT_FROM_PRODUCE("Deduct from Produce", "उपज से कटौती");
+
+    fun labelFor(language: AppLanguage): String =
+        if (language == AppLanguage.HINDI) hindiLabel else label
+}
+
 enum class BankAccountType(val label: String, val hindiLabel: String) {
     OWN("Farmer's Own Account", "किसान का अपना खाता"),
     RELATIVE("Relative's Account", "रिश्तेदार का खाता"),
@@ -104,7 +112,8 @@ enum class AuditActionType(val label: String, val hindiLabel: String) {
     BILL_CREATED("Bill Created", "बिल बनाया गया"),
     BILL_EDITED("Bill Edited / Revised", "बिल संशोधित"),
     BILL_CANCELLED("Bill Cancelled/Voided", "बिल रद्द / वॉयड"),
-    USER_MANAGED("User Account Updated", "यूज़र खाता अपडेट");
+    USER_MANAGED("User Account Updated", "यूज़र खाता अपडेट"),
+    MASTERS_SYNCED("Dropdown Lists Synced", "ड्रॉपडाउन सूची सिंक हुई");
 
     fun labelFor(language: AppLanguage): String =
         if (language == AppLanguage.HINDI) hindiLabel else label

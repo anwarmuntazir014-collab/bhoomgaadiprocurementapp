@@ -3,16 +3,19 @@ package com.example.ui.screens.farmer
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.entities.BankBranchEntity
 import com.example.data.local.entities.BlockEntity
 import com.example.data.local.entities.ClusterEntity
 import com.example.data.local.entities.FarmerEntity
 import com.example.data.local.entities.VillageEntity
 import com.example.data.repository.ProcurementRepository
 import com.example.domain.model.BankAccountType
+import com.example.domain.model.MembershipPaymentMode
 import com.example.domain.model.MembershipStatus
 import com.example.domain.model.RelativeRelationship
 import com.example.domain.model.SyncStatus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -40,8 +43,12 @@ data class FarmerFormUiState(
     val farmerUuid: String = UUID.randomUUID().toString(),
     val isEditMode: Boolean = false,
     val step: Int = 0, // 0: Basic (Block->Cluster->Village), 1: Bank Details, 2: Document Photos, 3: Added Summary
+    val aadhaarConsentGiven: Boolean? = null,
     val aadhaarNumber: String = "",
+    val confirmAadhaarNumber: String = "",
     val hasExistingAadhaar: Boolean = false,
+    val duplicateAadhaarFarmer: FarmerEntity? = null,
+    val isCheckingAadhaar: Boolean = false,
     val farmerName: String = "",
     val fatherOrHusbandName: String = "",
     val mobileNumber: String = "",
@@ -52,6 +59,9 @@ data class FarmerFormUiState(
     val village: String = "",
     val shgName: String = "",
     val membershipStatus: MembershipStatus = MembershipStatus.NON_MEMBER,
+    val hasExistingMembership: Boolean = false,
+    val wantsMembership: Boolean? = null,
+    val membershipPaymentMode: MembershipPaymentMode? = null,
     val bmgdMemberCode: String = "",
     val bankAccountType: BankAccountType = BankAccountType.OWN,
     val relativeRelationship: RelativeRelationship? = null,
@@ -127,6 +137,13 @@ class FarmerViewModel(private val repository: ProcurementRepository) : ViewModel
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val allBankBranches: StateFlow<List<BankBranchEntity>> = repository.observeAllBankBranches()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val membershipFeeInr: Double get() = repository.prefs.membershipFeeInr
+
+    private var aadhaarCheckJob: Job? = null
+
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
     }
@@ -166,24 +183,44 @@ class FarmerViewModel(private val repository: ProcurementRepository) : ViewModel
     }
 
     fun startNewFarmer(prefillAadhaar: String = "") {
+        aadhaarCheckJob?.cancel()
+        val cleanPrefill = prefillAadhaar.filter { it.isDigit() }.take(12)
         _formState.value = FarmerFormUiState(
             farmerUuid = UUID.randomUUID().toString(),
             isEditMode = false,
             step = 0,
-            aadhaarNumber = prefillAadhaar.filter { it.isDigit() }.take(12)
+            aadhaarConsentGiven = null,
+            aadhaarNumber = cleanPrefill,
+            confirmAadhaarNumber = ""
         )
+        if (cleanPrefill.length == 12) {
+            checkAadhaarDuplicateAsync(cleanPrefill, _formState.value.farmerUuid)
+        }
     }
 
     fun loadFarmerForEdit(farmerUuid: String) {
+        aadhaarCheckJob?.cancel()
         viewModelScope.launch {
             val f = repository.getFarmerByUuid(farmerUuid) ?: return@launch
             val matchingBlock = allBlocks.value.find { it.blockName.equals(f.block, ignoreCase = true) }
+            val hasValidAadhaar = !isPendingAadhaar(f.aadhaarNumber)
+            val savedPaymentMode = MembershipPaymentMode.entries.find { it.name == f.membershipPaymentMode }
+            val alreadyMember = f.membershipStatus == MembershipStatus.MEMBER
+            val initialWantsMembership: Boolean? = when {
+                alreadyMember -> true
+                savedPaymentMode == MembershipPaymentMode.DEDUCT_FROM_PRODUCE -> true
+                else -> false
+            }
             _formState.value = FarmerFormUiState(
                 farmerUuid = f.farmerUuid,
                 isEditMode = true,
                 step = 0,
-                aadhaarNumber = if (isPendingAadhaar(f.aadhaarNumber)) "" else f.aadhaarNumber,
-                hasExistingAadhaar = !isPendingAadhaar(f.aadhaarNumber),
+                aadhaarConsentGiven = if (hasValidAadhaar) true else if (f.aadhaarConsentGiven) true else null,
+                aadhaarNumber = if (hasValidAadhaar) f.aadhaarNumber else "",
+                confirmAadhaarNumber = if (hasValidAadhaar) f.aadhaarNumber else "",
+                hasExistingAadhaar = hasValidAadhaar,
+                duplicateAadhaarFarmer = null,
+                isCheckingAadhaar = false,
                 farmerName = f.farmerName,
                 fatherOrHusbandName = f.fatherOrHusbandName,
                 mobileNumber = f.mobileNumber,
@@ -194,6 +231,9 @@ class FarmerViewModel(private val repository: ProcurementRepository) : ViewModel
                 village = f.village,
                 shgName = f.shgName,
                 membershipStatus = f.membershipStatus,
+                hasExistingMembership = alreadyMember,
+                wantsMembership = initialWantsMembership,
+                membershipPaymentMode = savedPaymentMode,
                 bmgdMemberCode = f.bmgdMemberCode,
                 bankAccountType = f.bankAccountType,
                 relativeRelationship = f.relativeRelationship,
@@ -265,11 +305,81 @@ class FarmerViewModel(private val repository: ProcurementRepository) : ViewModel
         _formState.update { transform(it).copy(errorMessage = null) }
     }
 
-    fun beginReplaceAadhaar() {
+    fun setAadhaarConsent(consent: Boolean) {
+        if (!consent) aadhaarCheckJob?.cancel()
         _formState.update {
             it.copy(
+                aadhaarConsentGiven = consent,
+                duplicateAadhaarFarmer = if (!consent) null else it.duplicateAadhaarFarmer,
+                isCheckingAadhaar = if (!consent) false else it.isCheckingAadhaar,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun onAadhaarChanged(raw: String) {
+        val digits = raw.filter { it.isDigit() }.take(12)
+        val selfUuid = _formState.value.farmerUuid
+        _formState.update {
+            it.copy(
+                aadhaarNumber = digits,
+                duplicateAadhaarFarmer = null,
+                isCheckingAadhaar = digits.length == 12,
+                errorMessage = null
+            )
+        }
+        aadhaarCheckJob?.cancel()
+        if (digits.length == 12) {
+            checkAadhaarDuplicateAsync(digits, selfUuid)
+        }
+    }
+
+    private fun checkAadhaarDuplicateAsync(digits: String, selfUuid: String) {
+        aadhaarCheckJob = viewModelScope.launch {
+            val found = repository.getFarmerByAadhaar(digits)
+            val duplicate = found?.takeIf { it.farmerUuid != selfUuid }
+            _formState.update { current ->
+                if (current.aadhaarNumber == digits) {
+                    current.copy(duplicateAadhaarFarmer = duplicate, isCheckingAadhaar = false)
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
+    fun addBankBranchQuick(
+        bankName: String,
+        branchName: String,
+        ifscCode: String,
+        onResult: (Result<BankBranchEntity>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val result = repository.addBankBranch(bankName, branchName, ifscCode)
+            result.onSuccess { saved ->
+                _formState.update {
+                    it.copy(
+                        bankName = saved.bankName,
+                        branch = saved.branchName,
+                        ifsc = saved.ifscCode,
+                        errorMessage = null
+                    )
+                }
+            }
+            onResult(result)
+        }
+    }
+
+    fun beginReplaceAadhaar() {
+        aadhaarCheckJob?.cancel()
+        _formState.update {
+            it.copy(
+                aadhaarConsentGiven = null,
                 aadhaarNumber = "",
+                confirmAadhaarNumber = "",
                 hasExistingAadhaar = false,
+                duplicateAadhaarFarmer = null,
+                isCheckingAadhaar = false,
                 errorMessage = null
             )
         }
@@ -309,12 +419,26 @@ class FarmerViewModel(private val repository: ProcurementRepository) : ViewModel
 
     private fun validateBasicStep(s: FarmerFormUiState): String? {
         val digitsAadhaar = s.aadhaarNumber.filter { it.isDigit() }
+        val confirmDigits = s.confirmAadhaarNumber.filter { it.isDigit() }
+        val mobileDigits = s.mobileNumber.filter { it.isDigit() }
         return when {
-            digitsAadhaar.isNotEmpty() && digitsAadhaar.length != 12 -> "Enter a valid 12-digit Aadhaar number, or leave blank if pending."
+            !s.hasExistingAadhaar && s.aadhaarConsentGiven != true ->
+                "Farmer consent to share Aadhaar number is required before entering Aadhaar."
+            digitsAadhaar.length != 12 -> "Aadhaar number is mandatory (enter 12 digits)."
+            !s.hasExistingAadhaar && confirmDigits != digitsAadhaar ->
+                "Aadhaar Number and Confirm Aadhaar Number do not match."
+            s.duplicateAadhaarFarmer != null ->
+                "This Aadhaar number is already registered in Master List (${s.duplicateAadhaarFarmer.farmerName})."
             s.farmerName.isBlank() -> "Farmer full name is required."
+            mobileDigits.isNotEmpty() && mobileDigits.length < 10 ->
+                "Mobile number must be 10 digits (currently ${mobileDigits.length} digits)."
             s.block.isBlank() -> "Please select a Block first."
             s.cluster.isBlank() -> "Please select a Cluster for ${s.block}."
             s.village.isBlank() -> "Please select a Village for ${s.cluster}."
+            !s.hasExistingMembership && s.wantsMembership == null ->
+                "Please answer whether the farmer wants to become a Bhoomgaadi member."
+            !s.hasExistingMembership && s.wantsMembership == true && s.membershipPaymentMode == null ->
+                "Please select how the farmer wants to pay the membership fee (Cash or Deduct from Produce)."
             else -> null
         }
     }
@@ -324,9 +448,11 @@ class FarmerViewModel(private val repository: ProcurementRepository) : ViewModel
         return when {
             s.bankAccountType == BankAccountType.RELATIVE && s.relativeRelationship == null ->
                 "Select relationship for relative's bank account."
+            s.bankName.isBlank() -> "Please select Bank Name from dropdown."
+            s.branch.isBlank() -> "Please select Branch Name from dropdown."
             s.fullAccountNumber.isBlank() -> "Enter bank account number or select 'No Bank Account'."
             s.fullAccountNumber != s.confirmAccountNumber -> "Account Number and Confirm Account Number do not match."
-            s.ifsc.trim().length != 11 -> "Enter a valid 11-character IFSC code."
+            s.ifsc.trim().length != 11 -> "Please select a valid 11-character IFSC code."
             else -> null
         }
     }
@@ -341,8 +467,32 @@ class FarmerViewModel(private val repository: ProcurementRepository) : ViewModel
 
         viewModelScope.launch {
             _formState.update { it.copy(isSaving = true, errorMessage = null) }
-            val now = System.currentTimeMillis()
             val digitsAadhaar = s.aadhaarNumber.filter { it.isDigit() }
+            val duplicate = repository.getFarmerByAadhaar(digitsAadhaar)
+            if (duplicate != null && duplicate.farmerUuid != s.farmerUuid) {
+                _formState.update {
+                    it.copy(
+                        isSaving = false,
+                        step = 0,
+                        duplicateAadhaarFarmer = duplicate,
+                        errorMessage = "This Aadhaar number is already registered in Master List (${duplicate.farmerName})."
+                    )
+                }
+                return@launch
+            }
+
+            val resolvedMembershipStatus = when {
+                s.hasExistingMembership -> MembershipStatus.MEMBER
+                s.wantsMembership == true && s.membershipPaymentMode == MembershipPaymentMode.CASH -> MembershipStatus.MEMBER
+                else -> MembershipStatus.NON_MEMBER
+            }
+            val resolvedPaymentMode = when {
+                s.hasExistingMembership -> s.membershipPaymentMode?.name.orEmpty()
+                s.wantsMembership == true -> s.membershipPaymentMode?.name.orEmpty()
+                else -> ""
+            }
+
+            val now = System.currentTimeMillis()
             val entity = FarmerEntity(
                 farmerUuid = s.farmerUuid,
                 aadhaarNumber = digitsAadhaar,
@@ -353,8 +503,8 @@ class FarmerViewModel(private val repository: ProcurementRepository) : ViewModel
                 block = s.block.trim(),
                 cluster = s.cluster.trim(),
                 shgName = s.shgName.trim(),
-                membershipStatus = s.membershipStatus,
-                bmgdMemberCode = if (s.membershipStatus == MembershipStatus.MEMBER) s.bmgdMemberCode.trim() else "",
+                membershipStatus = resolvedMembershipStatus,
+                bmgdMemberCode = if (resolvedMembershipStatus == MembershipStatus.MEMBER) s.bmgdMemberCode.trim() else "",
                 bankAccountType = s.bankAccountType,
                 relativeRelationship = if (s.bankAccountType == BankAccountType.RELATIVE) s.relativeRelationship else null,
                 accountHolderName = if (s.bankAccountType == BankAccountType.OWN && s.accountHolderName.isBlank()) {
@@ -370,7 +520,9 @@ class FarmerViewModel(private val repository: ProcurementRepository) : ViewModel
                 createdAt = now,
                 updatedAt = now,
                 deviceId = repository.prefs.deviceCode,
-                syncStatus = SyncStatus.PENDING
+                syncStatus = SyncStatus.PENDING,
+                membershipPaymentMode = resolvedPaymentMode,
+                aadhaarConsentGiven = true
             )
             val result = repository.saveFarmer(entity, isUpdate = s.isEditMode, actorName = actorName)
             result.fold(

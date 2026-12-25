@@ -20,6 +20,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.data.local.entities.UserEntity
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.RecordStatus
@@ -52,6 +53,10 @@ fun SettingsScreen(
     val blocks by viewModel.blocks.collectAsStateWithLifecycle()
     val clusters by viewModel.clusters.collectAsStateWithLifecycle()
     val villages by viewModel.villages.collectAsStateWithLifecycle()
+    val bankBranches by viewModel.bankBranches.collectAsStateWithLifecycle()
+    val isSyncingMasters by viewModel.isSyncingMasters.collectAsStateWithLifecycle()
+    val lastMasterSyncTs by viewModel.lastMasterSyncTs.collectAsStateWithLifecycle()
+    val lastMasterSyncSummary by viewModel.lastMasterSyncSummary.collectAsStateWithLifecycle()
 
     val strings = LocalAppStrings.current
     val scope = rememberCoroutineScope()
@@ -103,8 +108,12 @@ fun SettingsScreen(
             ) {
                 when (selectedTab) {
                     0 -> GeneralSettingsTab(
+                        currentUser = currentUser,
                         isAdmin = isAdmin,
                         language = language,
+                        isSyncingMasters = isSyncingMasters,
+                        lastMasterSyncTs = lastMasterSyncTs,
+                        lastMasterSyncSummary = lastMasterSyncSummary,
                         viewModel = viewModel,
                         onSetLanguage = authViewModel::setLanguage,
                         onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
@@ -116,12 +125,17 @@ fun SettingsScreen(
                         onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                     )
                     2 -> MasterDataTab(
+                        currentUser = currentUser,
                         products = products,
                         locations = locations,
                         godowns = godowns,
                         blocks = blocks,
                         clusters = clusters,
                         villages = villages,
+                        bankBranches = bankBranches,
+                        isSyncingMasters = isSyncingMasters,
+                        lastMasterSyncTs = lastMasterSyncTs,
+                        lastMasterSyncSummary = lastMasterSyncSummary,
                         viewModel = viewModel,
                         onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                     )
@@ -133,8 +147,12 @@ fun SettingsScreen(
 
 @Composable
 private fun GeneralSettingsTab(
+    currentUser: UserEntity,
     isAdmin: Boolean,
     language: AppLanguage,
+    isSyncingMasters: Boolean,
+    lastMasterSyncTs: Long,
+    lastMasterSyncSummary: String,
     viewModel: SettingsViewModel,
     onSetLanguage: (AppLanguage) -> Unit,
     onMessage: (String) -> Unit
@@ -184,6 +202,20 @@ private fun GeneralSettingsTab(
         InfoRow(strings.pdfLocationLabel, BillPdfGenerator.PUBLIC_FOLDER_DISPLAY, boldValue = true)
         InfoRow(strings.pdfFormatLabel, "<BillNo>.pdf (${prefs.nextBillNumberPreview()}.pdf)", monoValue = true)
     }
+
+    // Google Sheet Dropdown Lists Sync Card (available to both Officers & Admins)
+    MasterSheetSyncCard(
+        currentUser = currentUser,
+        isAdmin = isAdmin,
+        isHindi = language == AppLanguage.HINDI,
+        isConfigured = prefs.isDriveConfigured,
+        isSyncing = isSyncingMasters,
+        lastSyncTs = lastMasterSyncTs,
+        lastSyncSummary = lastMasterSyncSummary,
+        viewModel = viewModel,
+        onMessage = onMessage,
+        showPushButton = false
+    )
 
     // Center & Billing Settings
     SectionCard(title = strings.centerAndDriveTitle) {
@@ -438,7 +470,7 @@ private fun GeneralSettingsTab(
     // About App Card
     SectionCard(title = strings.aboutAppTitle) {
         InfoRow(strings.brandName, strings.brandSubtitle)
-        InfoRow(strings.versionLabel, "3.0.0")
+        InfoRow(strings.versionLabel, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
     }
 }
 
@@ -700,12 +732,17 @@ private fun UsersAndPasswordsTab(
 
 @Composable
 private fun MasterDataTab(
+    currentUser: UserEntity,
     products: List<com.example.data.local.entities.ProductEntity>,
     locations: List<com.example.data.local.entities.LocationEntity>,
     godowns: List<com.example.data.local.entities.GodownEntity>,
     blocks: List<com.example.data.local.entities.BlockEntity>,
     clusters: List<com.example.data.local.entities.ClusterEntity>,
     villages: List<com.example.data.local.entities.VillageEntity>,
+    bankBranches: List<com.example.data.local.entities.BankBranchEntity>,
+    isSyncingMasters: Boolean,
+    lastMasterSyncTs: Long,
+    lastMasterSyncSummary: String,
     viewModel: SettingsViewModel,
     onMessage: (String) -> Unit
 ) {
@@ -713,6 +750,19 @@ private fun MasterDataTab(
     val language = strings.language
 
     val isHindi = language == AppLanguage.HINDI
+
+    MasterSheetSyncCard(
+        currentUser = currentUser,
+        isAdmin = currentUser.role == UserRole.ADMIN,
+        isHindi = isHindi,
+        isConfigured = viewModel.prefs.isDriveConfigured,
+        isSyncing = isSyncingMasters,
+        lastSyncTs = lastMasterSyncTs,
+        lastSyncSummary = lastMasterSyncSummary,
+        viewModel = viewModel,
+        onMessage = onMessage,
+        showPushButton = true
+    )
 
     var prodName by remember { mutableStateOf("") }
     var prodRate by remember { mutableStateOf("") }
@@ -1066,5 +1116,275 @@ private fun MasterDataTab(
                 }
             }
         }
+    }
+
+    var newBankName by remember { mutableStateOf("") }
+    var newBranchName by remember { mutableStateOf("") }
+    var newIfscCode by remember { mutableStateOf("") }
+
+    SectionCard(
+        title = if (isHindi) "बैंक / शाखा / IFSC (${bankBranches.size})"
+        else "Banks / Branches / IFSC (${bankBranches.size})"
+    ) {
+        OutlinedTextField(
+            value = newBankName,
+            onValueChange = { newBankName = it },
+            label = { Text(if (isHindi) "बैंक का नाम *" else "Bank Name *") },
+            placeholder = { Text("State Bank of India / CRGB") },
+            singleLine = true,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_bank_name_input")
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedTextField(
+                value = newBranchName,
+                onValueChange = { newBranchName = it },
+                label = { Text(if (isHindi) "शाखा का नाम *" else "Branch Name *") },
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("settings_branch_name_input")
+            )
+            OutlinedTextField(
+                value = newIfscCode,
+                onValueChange = { v -> newIfscCode = v.uppercase().filter { it.isLetterOrDigit() }.take(11) },
+                label = { Text(if (isHindi) "IFSC कोड *" else "IFSC Code *") },
+                supportingText = {
+                    val invalid = newIfscCode.isNotEmpty() && newIfscCode.length != 11
+                    Text(
+                        text = "${newIfscCode.length}/11",
+                        color = if (invalid) DangerRed else TextSecondary
+                    )
+                },
+                isError = newIfscCode.isNotEmpty() && newIfscCode.length != 11,
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("settings_ifsc_input")
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        FieldActionButton(
+            text = strings.add,
+            icon = Icons.Filled.Add,
+            color = BhoomgaadiDarkGreen,
+            enabled = newBankName.isNotBlank() && newBranchName.isNotBlank() && newIfscCode.length == 11,
+            testTag = "settings_add_bank_branch_button",
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                viewModel.addBankBranch(newBankName, newBranchName, newIfscCode) { result ->
+                    result.fold(
+                        onSuccess = {
+                            newBankName = ""
+                            newBranchName = ""
+                            newIfscCode = ""
+                            onMessage("${strings.save} ✓")
+                        },
+                        onFailure = { ex ->
+                            onMessage(ex.message ?: "Unable to save bank branch.")
+                        }
+                    )
+                }
+            }
+        )
+        Spacer(Modifier.height(10.dp))
+        if (bankBranches.isEmpty()) {
+            Text(
+                if (isHindi) "अभी कोई बैंक / शाखा / IFSC जोड़ा नहीं गया है। किसान जोड़ते समय ड्रॉपडाउन के लिए ऊपर से जोड़ें।"
+                else "No banks, branches, or IFSC codes added yet. Add them above to populate the Farmer form dropdowns.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+        } else {
+            bankBranches.forEach { b ->
+                HorizontalDivider(color = BorderGray.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 3.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(b.bankName, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${b.branchName} • ${b.ifscCode}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                    IconButton(onClick = {
+                        viewModel.deleteBankBranch(b.branchId)
+                        onMessage("${strings.delete} ✓")
+                    }) {
+                        Icon(Icons.Filled.Delete, contentDescription = strings.delete, tint = DangerRed)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MasterSheetSyncCard(
+    currentUser: UserEntity,
+    isAdmin: Boolean,
+    isHindi: Boolean,
+    isConfigured: Boolean,
+    isSyncing: Boolean,
+    lastSyncTs: Long,
+    lastSyncSummary: String,
+    viewModel: SettingsViewModel,
+    onMessage: (String) -> Unit,
+    showPushButton: Boolean
+) {
+    var showPushConfirm by remember { mutableStateOf(false) }
+
+    SectionCard(
+        title = if (isHindi) "गूगल शीट ड्रॉपडाउन सिंक"
+        else "Google Sheet Dropdown Sync"
+    ) {
+        Text(
+            text = if (isHindi) {
+                "उपज, खरीद स्थान, गोदाम, ब्लॉक, क्लस्टर, गाँव और बैंक/शाखा/IFSC को 'Bhoomgaadi_Master_Data' गूगल शीट से एक टैप में सिंक करें। डेटा ऑफ़लाइन काम करने के लिए फ़ोन में सेव रहता है।"
+            } else {
+                "Sync Items, Locations, Godowns, Blocks, Clusters, Villages, and Bank/Branch/IFSC from your 'Bhoomgaadi_Master_Data' Google Sheet in one tap. Saved locally for full offline use."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
+        Spacer(Modifier.height(8.dp))
+        Surface(color = SurfaceSubtle, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    Icons.Filled.Sync,
+                    contentDescription = null,
+                    tint = if (isConfigured) BhoomgaadiDarkGreen else TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        if (isHindi) "अंतिम ड्रॉपडाउन सिंक" else "Last Dropdown Sync",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                    Text(
+                        text = if (lastSyncTs > 0L) {
+                            "${formatDateTime(lastSyncTs)} • $lastSyncSummary"
+                        } else if (!isConfigured) {
+                            if (isHindi) "पहले नीचे ड्राइव / गूगल शीट लिंक सेट करें" else "Link Drive / Google Sheet URL first"
+                        } else {
+                            if (isHindi) "अभी तक सिंक नहीं हुआ" else "Not synced yet"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        FieldActionButton(
+            text = if (isSyncing) {
+                if (isHindi) "सिंक हो रहा है..." else "Syncing..."
+            } else {
+                if (isHindi) "शीट से ड्रॉपडाउन सिंक करें" else "Sync Dropdowns from Sheet"
+            },
+            icon = Icons.Filled.CloudDownload,
+            color = SecondaryBlue,
+            enabled = isConfigured && !isSyncing,
+            testTag = if (showPushButton) "masters_pull_sheet_btn_admin" else "masters_pull_sheet_btn_general",
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                viewModel.syncMastersFromSheet(currentUser.displayName) { result ->
+                    result.fold(
+                        onSuccess = { summary ->
+                            val msg = if (isHindi) {
+                                "सिंक पूरा: ${summary.toDisplayString(isHindi = true)}"
+                            } else {
+                                "Synced: ${summary.toDisplayString(isHindi = false)}"
+                            }
+                            onMessage(msg)
+                        },
+                        onFailure = { ex ->
+                            onMessage(ex.message ?: if (isHindi) "सिंक विफल रहा।" else "Sync failed.")
+                        }
+                    )
+                }
+            }
+        )
+        if (showPushButton && isAdmin) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { showPushConfirm = true },
+                enabled = isConfigured && !isSyncing,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("masters_push_sheet_btn")
+            ) {
+                Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (isHindi) "इस फ़ोन की सूचियाँ शीट पर अपलोड करें"
+                    else "Upload Current Lists to Sheet"
+                )
+            }
+        }
+    }
+
+    if (showPushConfirm) {
+        AlertDialog(
+            onDismissRequest = { showPushConfirm = false },
+            title = {
+                Text(
+                    if (isHindi) "शीट पर अपलोड करें?" else "Upload Lists to Google Sheet?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    if (isHindi) {
+                        "यह इस फ़ोन की वर्तमान उपज, स्थान, गोदाम, ब्लॉक/क्लस्टर/गाँव और बैंक/शाखा/IFSC सूचियों को 'Bhoomgaadi_Master_Data' शीट के चारों टैब में अपडेट कर देगा।"
+                    } else {
+                        "This will replace the 4 tabs in your 'Bhoomgaadi_Master_Data' Google Sheet with the current Items, Locations/Godowns, Geo Hierarchy, and Bank/Branch/IFSC lists from this phone."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showPushConfirm = false
+                    viewModel.pushMastersToSheet(currentUser) { result ->
+                        result.fold(
+                            onSuccess = { summary ->
+                                val msg = if (isHindi) {
+                                    "शीट पर अपलोड हुआ: ${summary.toDisplayString(isHindi = true)}"
+                                } else {
+                                    "Uploaded to Sheet: ${summary.toDisplayString(isHindi = false)}"
+                                }
+                                onMessage(msg)
+                            },
+                            onFailure = { ex ->
+                                onMessage(ex.message ?: if (isHindi) "अपलोड विफल रहा।" else "Upload failed.")
+                            }
+                        )
+                    }
+                }) {
+                    Text(if (isHindi) "हाँ, अपलोड करें" else "Upload")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPushConfirm = false }) {
+                    Text(if (isHindi) "रद्द करें" else "Cancel")
+                }
+            }
+        )
     }
 }

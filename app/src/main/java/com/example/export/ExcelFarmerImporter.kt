@@ -184,7 +184,7 @@ class ExcelFarmerImporter(
                         geoDao.insertBlock(block)
                         blocksAdded++
                     }
-                    val effectiveCluster = clusterName.ifBlank { "General Cluster" }
+                    val effectiveCluster = clusterName.ifBlank { "-" }
                     var cluster = geoDao.findClusterByName(block.blockId, effectiveCluster)
                     if (cluster == null) {
                         cluster = ClusterEntity("cls_${UUID.randomUUID().toString().take(8)}", block.blockId, effectiveCluster, now)
@@ -245,7 +245,7 @@ class ExcelFarmerImporter(
                         mobileNumber = mobileClean,
                         village = villageName,
                         block = blockName,
-                        cluster = clusterName.ifBlank { if (blockName.isNotBlank()) "General Cluster" else "" },
+                        cluster = clusterName,
                         shgName = cell(row, colShg).trim(),
                         membershipStatus = membershipStatus,
                         bmgdMemberCode = memberCode,
