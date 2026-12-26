@@ -274,17 +274,23 @@ object BillPdfGenerator {
         canvas.drawText("Date: $dateStr ($timeStr)", rightEdge, y, rightBold)
         y += 18f
 
-        // Farmer & Godown metadata block (matches Layout 2 Receipt Preview)
+        // Farmer & Godown metadata block
         val col1X = MARGIN
-        val col1ValX = MARGIN + 105f
-        val col2X = PAGE_WIDTH / 2f + 12f
-        val col2ValX = col2X + 100f
+        val col1ValX = MARGIN + 98f
+        val col2X = PAGE_WIDTH / 2f + 10f
+        val col2ValX = col2X + 94f
 
         canvas.drawText("Farmer Name", col1X, y, labelPaint)
-        canvas.drawText(": ${h.farmerNameSnapshot}", col1ValX, y, valuePaint)
+        canvas.drawText(": ${h.farmerNameSnapshot.take(26)}", col1ValX, y, valuePaint)
         canvas.drawText("Location", col2X, y, labelPaint)
-        canvas.drawText(": ${h.locationNameSnapshot}", col2ValX, y, valuePaint)
-        y += 15f
+        canvas.drawText(": ${h.locationNameSnapshot.take(24)}", col2ValX, y, bodyPaint)
+        y += 14f
+
+        canvas.drawText("Father / Husband", col1X, y, labelPaint)
+        canvas.drawText(": ${h.farmerFatherOrHusbandSnapshot.ifBlank { "-" }.take(26)}", col1ValX, y, valuePaint)
+        canvas.drawText("Temp. Godown", col2X, y, labelPaint)
+        canvas.drawText(": ${h.godownNameSnapshot.take(24)}", col2ValX, y, bodyPaint)
+        y += 14f
 
         val aadhaarDigits = h.farmerAadhaarSnapshot.filter { it.isDigit() }
         val formattedAadhaar = if (h.farmerAadhaarSnapshot.isBlank() ||
@@ -297,26 +303,33 @@ object BillPdfGenerator {
         }
         canvas.drawText("Aadhaar No.", col1X, y, labelPaint)
         canvas.drawText(": $formattedAadhaar", col1ValX, y, bodyPaint)
-        canvas.drawText("Temp. Godown", col2X, y, labelPaint)
-        canvas.drawText(": ${h.godownNameSnapshot}", col2ValX, y, bodyPaint)
-        y += 15f
-
-        canvas.drawText("Village", col1X, y, labelPaint)
-        canvas.drawText(": ${h.farmerVillageSnapshot}", col1ValX, y, bodyPaint)
         canvas.drawText("Permanent Godown", col2X, y, labelPaint)
-        canvas.drawText(": ____________________", col2ValX, y, bodyPaint)
-        y += 15f
+        canvas.drawText(": ___________________", col2ValX, y, bodyPaint)
+        y += 14f
 
-        canvas.drawText("Block", col1X, y, labelPaint)
-        canvas.drawText(": ${h.farmerBlockSnapshot.ifBlank { "-" }}", col1ValX, y, bodyPaint)
+        canvas.drawText("Village / Block", col1X, y, labelPaint)
+        val vilBlock = listOfNotNull(
+            h.farmerVillageSnapshot.takeIf { it.isNotBlank() },
+            h.farmerBlockSnapshot.takeIf { it.isNotBlank() }
+        ).joinToString(", ").ifBlank { "-" }
+        canvas.drawText(": ${vilBlock.take(28)}", col1ValX, y, bodyPaint)
         val memText = when {
-            h.membershipEnrolled -> "New Member (Rs. ${String.format(Locale.US, "%.0f", h.membershipAmountInr)})"
+            h.membershipEnrolled -> "Member without registration"
             h.farmerMemberCodeSnapshot.isNotBlank() -> "${h.farmerMembershipSnapshot.label} (${h.farmerMemberCodeSnapshot})"
             else -> h.farmerMembershipSnapshot.label
         }
         canvas.drawText("Membership", col2X, y, labelPaint)
-        canvas.drawText(": $memText", col2ValX, y, bodyPaint)
-        y += 15f
+        canvas.drawText(": $memText", col2ValX, y, if (h.membershipEnrolled) valuePaint else bodyPaint)
+        y += 14f
+
+        canvas.drawText("SHG Name", col1X, y, labelPaint)
+        canvas.drawText(": ${h.farmerShgNameSnapshot.ifBlank { "-" }.take(28)}", col1ValX, y, bodyPaint)
+        if (h.membershipEnrolled && h.membershipAmountInr > 0.0) {
+            val sharesLabel = if (h.membershipAmountInr == 1100.0) "110 shares x Rs.10" else "Deducted from produce"
+            canvas.drawText("Share Capital", col2X, y, labelPaint)
+            canvas.drawText(": Rs. ${String.format(Locale.US, "%.0f", h.membershipAmountInr)} ($sharesLabel)", col2ValX, y, bodyPaint)
+        }
+        y += 14f
 
         if (h.accountNumberSnapshot.isNotBlank()) {
             val trimmedAcc = h.accountNumberSnapshot.trim()
@@ -380,8 +393,8 @@ object BillPdfGenerator {
 
         y += 14f
         // Right-aligned totals block matching physical voucher
-        val totLabelX = rightEdge - 195f
-        val procAmt = if (h.procurementAmountInr > 0.0) h.procurementAmountInr else (h.totalAmountInr - h.membershipAmountInr)
+        val totLabelX = rightEdge - 255f
+        val procAmt = if (h.procurementAmountInr > 0.0) h.procurementAmountInr else (h.totalAmountInr + h.membershipAmountInr)
 
         canvas.drawText("Total Bags :", totLabelX, y, bodyPaint)
         canvas.drawText("${h.totalBags}", cAmt, y, rightBold); y += 16f
@@ -393,8 +406,14 @@ object BillPdfGenerator {
         canvas.drawText("Rs. ${String.format(Locale.US, "%.2f", procAmt)}", cAmt, y, rightBold); y += 16f
 
         if (h.membershipAmountInr > 0.0) {
-            canvas.drawText("Membership Amount :", totLabelX, y, bodyPaint)
-            canvas.drawText("Rs. ${String.format(Locale.US, "%.2f", h.membershipAmountInr)}", cAmt, y, rightBold); y += 16f
+            val dedPaint = Paint(rightBold).apply { color = Color.parseColor("#C62828") }
+            val dedLabel = if (h.membershipAmountInr == 1100.0) {
+                "Less: Membership Fee (110 × Rs.10) :"
+            } else {
+                "Less: Membership Share Fee :"
+            }
+            canvas.drawText(dedLabel, totLabelX, y, bodyPaint)
+            canvas.drawText("- Rs. ${String.format(Locale.US, "%.2f", h.membershipAmountInr)}", cAmt, y, dedPaint); y += 16f
         }
 
         canvas.drawRect(totLabelX - 8f, y - 4f, rightEdge, y + 20f, lightTint)
@@ -443,20 +462,55 @@ object BillPdfGenerator {
             canvas.restore()
         }
 
-        // Bottom 3 Signature Lines matching Layout 2 & 3
-        val sigY = PAGE_HEIGHT - MARGIN - 54f
-        val midX = PAGE_WIDTH / 2f
-        canvas.drawLine(MARGIN + 4f, sigY, MARGIN + 160f, sigY, borderPaint)
-        canvas.drawLine(midX - 78f, sigY, midX + 78f, sigY, borderPaint)
-        canvas.drawLine(rightEdge - 160f, sigY, rightEdge - 4f, sigY, borderPaint)
+        // Bottom 4 Signature Lines: Farmer | Warehousing Officer | Quality Manager | Center In-Charge
+        val sigY = PAGE_HEIGHT - MARGIN - 66f
+        val totalW = rightEdge - MARGIN
+        val gap = 14f
+        val sigW = (totalW - gap * 3f) / 4f
+        val sigLabelCenter = Paint(labelPaint).apply {
+            textAlign = Paint.Align.CENTER
+            textSize = 8.2f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val sigNameCenter = Paint(labelPaint).apply {
+            textAlign = Paint.Align.CENTER
+            textSize = 7.6f
+            color = Color.parseColor("#1A1C1A")
+        }
 
-        canvas.drawText("Farmer Signature", MARGIN + 35f, sigY + 14f, labelPaint)
-        canvas.drawText("Quality / Logistics Incharge", midX - 60f, sigY + 14f, labelPaint)
-        canvas.drawText("Authorized Signatory (${h.authorizedSignatory})", rightEdge - 158f, sigY + 14f, labelPaint)
+        val sigCols = listOf(
+            "Farmer Signature" to "",
+            "Warehousing Officer" to "",
+            "Quality Manager" to h.qualityManagerSnapshot.trim(),
+            "Center In-Charge" to h.authorizedSignatory.trim()
+        )
+        sigCols.forEachIndexed { idx, (title, name) ->
+            val x1 = MARGIN + idx * (sigW + gap)
+            val x2 = x1 + sigW
+            val cx = (x1 + x2) / 2f
+            canvas.drawLine(x1, sigY, x2, sigY, borderPaint)
+            canvas.drawText(title, cx, sigY + 12f, sigLabelCenter)
+            if (name.isNotBlank()) {
+                canvas.drawText("(${name.take(20)})", cx, sigY + 23f, sigNameCenter)
+            }
+        }
 
-        val footerPaint = Paint(labelPaint).apply { textAlign = Paint.Align.CENTER; textSize = 8.5f }
+        val computerNotePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1A1C1A")
+            textAlign = Paint.Align.CENTER
+            textSize = 8.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)
+        }
         canvas.drawText(
-            "Saved Offline: $PUBLIC_FOLDER_DISPLAY/${h.billNumber}.pdf • Operator: ${h.operatorName}",
+            "This is a Computer Generated Bill",
+            PAGE_WIDTH / 2f,
+            PAGE_HEIGHT - MARGIN - 22f,
+            computerNotePaint
+        )
+
+        val footerPaint = Paint(labelPaint).apply { textAlign = Paint.Align.CENTER; textSize = 7.8f }
+        canvas.drawText(
+            "Saved Offline: $PUBLIC_FOLDER_DISPLAY/${h.billNumber}.pdf • Procurement Officer: ${h.operatorName}",
             PAGE_WIDTH / 2f,
             PAGE_HEIGHT - MARGIN - 8f,
             footerPaint

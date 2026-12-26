@@ -33,6 +33,15 @@ enum class FarmerSearchMode(val label: String, val hindiLabel: String) {
         if (language == AppLanguage.HINDI) hindiLabel else label
 }
 
+enum class MembershipFilter(val label: String, val hindiLabel: String) {
+    ALL("All", "सभी"),
+    MEMBER("Member", "सदस्य"),
+    NON_MEMBER("Non-Member", "गैर-सदस्य");
+
+    fun labelFor(language: AppLanguage): String =
+        if (language == AppLanguage.HINDI) hindiLabel else label
+}
+
 sealed interface AadhaarLookupState {
     data object Idle : AadhaarLookupState
     data class Found(val farmer: FarmerEntity) : AadhaarLookupState
@@ -109,6 +118,62 @@ class FarmerViewModel(private val repository: ProcurementRepository) : ViewModel
     val allFarmers: StateFlow<List<FarmerEntity>> = repository.observeAllFarmers()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private val _blockFilter = MutableStateFlow("")
+    val blockFilter: StateFlow<String> = _blockFilter.asStateFlow()
+
+    private val _clusterFilter = MutableStateFlow("")
+    val clusterFilter: StateFlow<String> = _clusterFilter.asStateFlow()
+
+    private val _villageFilter = MutableStateFlow("")
+    val villageFilter: StateFlow<String> = _villageFilter.asStateFlow()
+
+    private val _membershipFilter = MutableStateFlow(MembershipFilter.ALL)
+    val membershipFilter: StateFlow<MembershipFilter> = _membershipFilter.asStateFlow()
+
+    val filteredDirectoryFarmers: StateFlow<List<FarmerEntity>> = combine(
+        allFarmers,
+        _searchQuery,
+        _blockFilter,
+        _clusterFilter,
+        _villageFilter,
+        _membershipFilter
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val list = values[0] as List<FarmerEntity>
+        val rawQ = (values[1] as String).trim()
+        val blk = (values[2] as String).trim()
+        val cls = (values[3] as String).trim()
+        val vil = (values[4] as String).trim()
+        val mem = values[5] as MembershipFilter
+
+        val qLower = rawQ.lowercase()
+        val qDigits = rawQ.replace(" ", "").replace("-", "").takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+
+        list.filter { f ->
+            val matchBlock = blk.isEmpty() || f.block.equals(blk, ignoreCase = true)
+            val matchCluster = cls.isEmpty() || f.cluster.equals(cls, ignoreCase = true)
+            val matchVillage = vil.isEmpty() || f.village.equals(vil, ignoreCase = true)
+            val matchMembership = when (mem) {
+                MembershipFilter.ALL -> true
+                MembershipFilter.MEMBER -> f.membershipStatus == MembershipStatus.MEMBER
+                MembershipFilter.NON_MEMBER -> f.membershipStatus == MembershipStatus.NON_MEMBER
+            }
+            val matchQuery = if (rawQ.isEmpty()) {
+                true
+            } else if (qDigits != null) {
+                f.aadhaarNumber.filter(Char::isDigit).contains(qDigits) ||
+                    f.mobileNumber.filter(Char::isDigit).contains(qDigits)
+            } else {
+                f.farmerName.lowercase().contains(qLower) ||
+                    f.fatherOrHusbandName.lowercase().contains(qLower) ||
+                    f.village.lowercase().contains(qLower) ||
+                    f.bmgdMemberCode.lowercase().contains(qLower) ||
+                    f.shgName.lowercase().contains(qLower)
+            }
+            matchBlock && matchCluster && matchVillage && matchMembership && matchQuery
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val farmerCount: StateFlow<Int> = repository.observeFarmerCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
@@ -146,6 +211,65 @@ class FarmerViewModel(private val repository: ProcurementRepository) : ViewModel
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
+    }
+
+    fun setBlockFilter(blockName: String) {
+        _blockFilter.value = blockName
+        _clusterFilter.value = ""
+        _villageFilter.value = ""
+    }
+
+    fun setClusterFilter(clusterName: String) {
+        _clusterFilter.value = clusterName
+        _villageFilter.value = ""
+    }
+
+    fun setVillageFilter(villageName: String) {
+        _villageFilter.value = villageName
+    }
+
+    fun setMembershipFilter(filter: MembershipFilter) {
+        _membershipFilter.value = filter
+    }
+
+    fun clearDirectoryFilters() {
+        _searchQuery.value = ""
+        _blockFilter.value = ""
+        _clusterFilter.value = ""
+        _villageFilter.value = ""
+        _membershipFilter.value = MembershipFilter.ALL
+    }
+
+    fun refreshFoundFarmer(farmerUuid: String) {
+        if (farmerUuid.isBlank()) return
+        viewModelScope.launch {
+            repository.getFarmerByUuid(farmerUuid)?.let { fresh ->
+                _aadhaarLookup.value = AadhaarLookupState.Found(fresh)
+            }
+        }
+    }
+
+    fun saveVerificationDocuments(
+        farmerUuid: String,
+        farmerPhotoPath: String,
+        idDocPhotoPath: String,
+        bankPassbookPhotoPath: String,
+        actorName: String,
+        onResult: (Result<FarmerEntity>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.updateFarmerDocuments(
+                farmerUuid = farmerUuid,
+                farmerPhotoPath = farmerPhotoPath,
+                idDocPhotoPath = idDocPhotoPath,
+                bankPassbookPhotoPath = bankPassbookPhotoPath,
+                actorName = actorName
+            )
+            res.onSuccess { updated ->
+                _aadhaarLookup.value = AadhaarLookupState.Found(updated)
+            }
+            onResult(res)
+        }
     }
 
     fun lookupFarmerByAadhaar(rawAadhaar: String) {
@@ -430,6 +554,7 @@ class FarmerViewModel(private val repository: ProcurementRepository) : ViewModel
             s.duplicateAadhaarFarmer != null ->
                 "This Aadhaar number is already registered in Master List (${s.duplicateAadhaarFarmer.farmerName})."
             s.farmerName.isBlank() -> "Farmer full name is required."
+            s.fatherOrHusbandName.trim().isBlank() -> "Father / Husband name is mandatory."
             mobileDigits.isNotEmpty() && mobileDigits.length < 10 ->
                 "Mobile number must be 10 digits (currently ${mobileDigits.length} digits)."
             s.block.isBlank() -> "Please select a Block first."

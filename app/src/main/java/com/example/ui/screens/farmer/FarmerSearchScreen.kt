@@ -32,6 +32,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.data.local.entities.FarmerEntity
@@ -46,14 +48,21 @@ import java.io.File
 @Composable
 fun FarmerSearchScreen(
     viewModel: FarmerViewModel,
+    actorName: String = "",
     onBack: () -> Unit,
     onAddFarmer: (prefillAadhaar: String) -> Unit,
     onEditFarmer: (farmerUuid: String) -> Unit,
     onCreateBillForFarmer: (farmerUuid: String) -> Unit
 ) {
     val lookupState by viewModel.aadhaarLookup.collectAsStateWithLifecycle()
-    val matchedFarmers by viewModel.privacyMatchedFarmers.collectAsStateWithLifecycle()
+    val allFarmers by viewModel.allFarmers.collectAsStateWithLifecycle()
+    val filteredFarmers by viewModel.filteredDirectoryFarmers.collectAsStateWithLifecycle()
     val totalFarmerCount by viewModel.farmerCount.collectAsStateWithLifecycle()
+    val blockFilter by viewModel.blockFilter.collectAsStateWithLifecycle()
+    val clusterFilter by viewModel.clusterFilter.collectAsStateWithLifecycle()
+    val villageFilter by viewModel.villageFilter.collectAsStateWithLifecycle()
+    val membershipFilter by viewModel.membershipFilter.collectAsStateWithLifecycle()
+    val allBlocks by viewModel.allBlocks.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
     val language = strings.language
     val isHindi = language == AppLanguage.HINDI
@@ -61,21 +70,58 @@ fun FarmerSearchScreen(
     var searchText by rememberSaveable { mutableStateOf("") }
     var showBankDialog by remember { mutableStateOf(false) }
     var showDocsDialog by remember { mutableStateOf(false) }
+    var showFiltersPanel by rememberSaveable { mutableStateOf(true) }
 
     LaunchedEffect(searchText) {
         viewModel.updateSearchQuery(searchText)
     }
 
+    // Refresh found farmer record automatically when returning from Edit Farmer screen
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val current = lookupState
+        if (current is AadhaarLookupState.Found) {
+            viewModel.refreshFoundFarmer(current.farmer.farmerUuid)
+        }
+    }
+
+    // Cascading filter options built from farmer directory + master blocks
+    val blockOptions = remember(allFarmers, allBlocks) {
+        (allBlocks.map { it.blockName } + allFarmers.map { it.block })
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+            .sorted()
+    }
+    val clusterOptions = remember(allFarmers, blockFilter) {
+        allFarmers
+            .filter { blockFilter.isBlank() || it.block.equals(blockFilter, ignoreCase = true) }
+            .map { it.cluster.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+            .sorted()
+    }
+    val villageOptions = remember(allFarmers, blockFilter, clusterFilter) {
+        allFarmers
+            .filter {
+                (blockFilter.isBlank() || it.block.equals(blockFilter, ignoreCase = true)) &&
+                    (clusterFilter.isBlank() || it.cluster.equals(clusterFilter, ignoreCase = true))
+            }
+            .map { it.village.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+            .sorted()
+    }
+
+    val hasActiveFilter = searchText.isNotBlank() ||
+        blockFilter.isNotBlank() ||
+        clusterFilter.isNotBlank() ||
+        villageFilter.isNotBlank() ||
+        membershipFilter != MembershipFilter.ALL
+
     val queryDigits = remember(searchText) {
         val compact = searchText.trim().replace(" ", "").replace("-", "")
         if (compact.isNotEmpty() && compact.all { it.isDigit() }) compact else ""
     }
-
-    val hasValidSearch = remember(searchText) {
-        isFarmerPrivacyQueryAllowed(searchText)
-    }
-
-    val filteredFarmers = if (hasValidSearch) matchedFarmers else emptyList()
 
     val prefillAadhaarCandidate = if (queryDigits.length == 12) queryDigits else ""
 
@@ -89,13 +135,14 @@ fun FarmerSearchScreen(
     val screenTitle = when (lookupState) {
         is AadhaarLookupState.Idle -> strings.searchFarmer
         is AadhaarLookupState.NotFound -> strings.farmerNotFound
-        is AadhaarLookupState.Found -> strings.farmerDetails
+        is AadhaarLookupState.Found -> if (isHindi) "किसान सत्यापन" else "Farmer Verification"
     }
 
     val screenSubtitle = when (lookupState) {
-        is AadhaarLookupState.Idle -> if (hasValidSearch) {
-            if (isHindi) "${filteredFarmers.size} किसान मिले" else "${filteredFarmers.size} match(es)"
+        is AadhaarLookupState.Idle -> if (totalFarmerCount > 0) {
+            if (isHindi) "${filteredFarmers.size} / $totalFarmerCount किसान" else "${filteredFarmers.size} of $totalFarmerCount farmer(s)"
         } else null
+        is AadhaarLookupState.Found -> if (isHindi) "बिल बनाने से पहले सत्यापन अनिवार्य" else "Verify Aadhaar, Bank & Docs before billing"
         else -> null
     }
 
@@ -208,68 +255,121 @@ fun FarmerSearchScreen(
                                     )
                                 }
                             }
-                        } else if (!hasValidSearch) {
-                            Card(
-                                colors = CardDefaults.cardColors(containerColor = BhoomgaadiMintTint),
-                                border = BorderStroke(1.dp, BhoomgaadiGreen.copy(alpha = 0.35f)),
-                                shape = RoundedCornerShape(12.dp),
+                        } else {
+                            // Membership filter chips + Filters toggle
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("directory_privacy_hidden_card")
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(26.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(62.dp)
-                                            .clip(CircleShape)
-                                            .background(BhoomgaadiLightGreen),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.Lock,
-                                            contentDescription = null,
-                                            tint = BhoomgaadiDarkGreen,
-                                            modifier = Modifier.size(30.dp)
-                                        )
-                                    }
-                                    Text(
-                                        text = if (isHindi) "गोपनीयता हेतु किसान सूची छिपी है" else "Directory Hidden for Privacy",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 17.sp,
-                                        color = BhoomgaadiDarkGreen,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Text(
-                                        text = if (isHindi) {
-                                            "किसानों का व्यक्तिगत डेटा सुरक्षित रखने के लिए पूरी सूची बंद है। मिलान किए गए किसान देखने के लिए आधार नंबर (कम से कम 4 अंक), नाम, या गाँव का नाम (कम से कम 3 अक्षर) खोजें।"
-                                        } else {
-                                            "Farmer personal records are hidden to protect privacy. Search by Aadhaar number (at least 4 digits), Farmer Name, or Village (at least 3 letters) to show matching records."
+                                MembershipFilter.entries.forEach { mf ->
+                                    FilterChip(
+                                        selected = membershipFilter == mf,
+                                        onClick = { viewModel.setMembershipFilter(mf) },
+                                        label = {
+                                            Text(
+                                                mf.labelFor(language),
+                                                fontWeight = if (membershipFilter == mf) FontWeight.Bold else FontWeight.Medium
+                                            )
                                         },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextSecondary,
-                                        textAlign = TextAlign.Center
+                                        leadingIcon = if (membershipFilter == mf) {
+                                            { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                        } else null,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("directory_filter_membership_${mf.name.lowercase()}")
                                     )
                                 }
+                                FilterChip(
+                                    selected = showFiltersPanel,
+                                    onClick = { showFiltersPanel = !showFiltersPanel },
+                                    label = { Text(if (isHindi) "स्थान फ़िल्टर" else "Location Filters") },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.FilterList,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("directory_toggle_filters_chip")
+                                )
                             }
-                        } else {
+
+                            AnimatedVisibility(visible = showFiltersPanel) {
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = BhoomgaadiMintTint),
+                                    border = BorderStroke(1.dp, BhoomgaadiGreen.copy(alpha = 0.3f)),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        val allLabel = if (isHindi) "सभी" else "All"
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            SimpleDropdown(
+                                                label = strings.block,
+                                                selectedText = blockFilter.ifBlank { allLabel },
+                                                items = listOf("") + blockOptions,
+                                                itemLabel = { it.ifBlank { allLabel } },
+                                                onSelected = { viewModel.setBlockFilter(it) },
+                                                modifier = Modifier.weight(1f),
+                                                testTag = "directory_filter_block"
+                                            )
+                                            SimpleDropdown(
+                                                label = strings.cluster,
+                                                selectedText = clusterFilter.ifBlank { allLabel },
+                                                items = listOf("") + clusterOptions,
+                                                itemLabel = { it.ifBlank { allLabel } },
+                                                onSelected = { viewModel.setClusterFilter(it) },
+                                                modifier = Modifier.weight(1f),
+                                                testTag = "directory_filter_cluster"
+                                            )
+                                        }
+                                        SimpleDropdown(
+                                            label = strings.village,
+                                            selectedText = villageFilter.ifBlank { allLabel },
+                                            items = listOf("") + villageOptions,
+                                            itemLabel = { it.ifBlank { allLabel } },
+                                            onSelected = { viewModel.setVillageFilter(it) },
+                                            testTag = "directory_filter_village"
+                                        )
+                                    }
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = if (isHindi) "${filteredFarmers.size} किसान मिले" else "${filteredFarmers.size} matching farmer(s)",
+                                    text = if (isHindi) {
+                                        "${filteredFarmers.size} किसान (आधार गोपनीयता से छिपा हुआ)"
+                                    } else {
+                                        "${filteredFarmers.size} farmer(s) • Aadhaar masked for privacy"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = TextSecondary
                                 )
-                                TextButton(onClick = { searchText = "" }) {
-                                    Text(strings.clear, fontSize = 12.sp)
+                                if (hasActiveFilter) {
+                                    TextButton(
+                                        onClick = {
+                                            searchText = ""
+                                            viewModel.clearDirectoryFilters()
+                                        },
+                                        modifier = Modifier.testTag("directory_clear_filters_btn")
+                                    ) {
+                                        Text(if (isHindi) "फ़िल्टर साफ़ करें" else "Clear Filters", fontSize = 12.sp)
+                                    }
                                 }
                             }
 
@@ -486,106 +586,58 @@ fun FarmerSearchScreen(
                             }
                         }
 
-                        if (pendingAadhaar) {
-                            Surface(
-                                color = ProcurementLightOrange,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, ProcurementOrange.copy(alpha = 0.5f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(Icons.Filled.WarningAmber, contentDescription = null, tint = ProcurementOrange)
-                                    Text(
-                                        text = if (isHindi) {
-                                            "इस किसान का आधार नंबर लंबित है। 12-अंकों का आधार जोड़ने के लिए नीचे 'आधार अपडेट करें' पर टैप करें।"
-                                        } else {
-                                            "Aadhaar number is pending for this farmer. Tap 'Update Aadhaar' below to add the 12-digit Aadhaar."
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Medium,
-                                        color = ProcurementOrange
-                                    )
-                                }
+                        FarmerVerificationFlowCard(
+                            farmer = f,
+                            onEditFarmer = { onEditFarmer(f.farmerUuid) },
+                            onSaveDocuments = { farmerPhoto, idDoc, passbook, onDone ->
+                                viewModel.saveVerificationDocuments(
+                                    farmerUuid = f.farmerUuid,
+                                    farmerPhotoPath = farmerPhoto,
+                                    idDocPhotoPath = idDoc,
+                                    bankPassbookPhotoPath = passbook,
+                                    actorName = actorName
+                                ) { res -> onDone(res.isSuccess) }
+                            },
+                            onVerifiedCreateBill = {
+                                viewModel.resetAadhaarLookup()
+                                onCreateBillForFarmer(f.farmerUuid)
                             }
-                        }
-
-                        KeyValueTable(
-                            rows = listOf(
-                                strings.farmerNameLabel to f.farmerName,
-                                strings.fatherHusbandName to f.fatherOrHusbandName,
-                                strings.mobileNumber to f.mobileNumber,
-                                strings.block to f.block,
-                                strings.cluster to f.cluster,
-                                strings.village to f.village,
-                                strings.shgNameLabel to f.shgName,
-                                strings.memberCodeLabel to f.bmgdMemberCode,
-                                strings.membershipStatusLabel to f.membershipStatus.labelFor(language)
-                            )
                         )
-
-                        OutlinedButton(
-                            onClick = { showBankDialog = true },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = SecondaryLightBlue.copy(alpha = 0.5f),
-                                contentColor = SecondaryBlue
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                        ) {
-                            Icon(Icons.Filled.AccountBalance, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(strings.viewBankDetails, fontWeight = FontWeight.SemiBold)
-                        }
-
-                        OutlinedButton(
-                            onClick = { showDocsDialog = true },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = SlateTileBg,
-                                contentColor = TextPrimary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                        ) {
-                            Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(strings.viewDocuments, fontWeight = FontWeight.SemiBold)
-                        }
-
-                        Spacer(Modifier.height(4.dp))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            FieldActionButton(
-                                text = strings.createNewBill,
-                                icon = Icons.Filled.NoteAdd,
-                                color = ProcurementAmber,
-                                testTag = "found_create_bill_btn",
-                                modifier = Modifier.weight(1.1f),
-                                onClick = {
-                                    viewModel.resetAadhaarLookup()
-                                    onCreateBillForFarmer(f.farmerUuid)
-                                }
-                            )
-                            FieldActionButton(
-                                text = if (pendingAadhaar) {
-                                    if (isHindi) "आधार अपडेट करें" else "Update Aadhaar"
-                                } else strings.updateDetails,
-                                icon = Icons.Filled.Edit,
-                                color = if (pendingAadhaar) ProcurementOrange else SecondaryBlue,
-                                testTag = "found_update_btn",
-                                modifier = Modifier.weight(1f),
-                                onClick = { onEditFarmer(f.farmerUuid) }
-                            )
+                            OutlinedButton(
+                                onClick = { showBankDialog = true },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = SecondaryLightBlue.copy(alpha = 0.5f),
+                                    contentColor = SecondaryBlue
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Filled.AccountBalance, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isHindi) "बैंक विवरण" else "Bank Info", maxLines = 1, fontWeight = FontWeight.SemiBold)
+                            }
+                            OutlinedButton(
+                                onClick = { showDocsDialog = true },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = SlateTileBg,
+                                    contentColor = TextPrimary
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isHindi) "दस्तावेज़ देखें" else "View Docs", maxLines = 1, fontWeight = FontWeight.SemiBold)
+                            }
                         }
 
                         Row(

@@ -438,10 +438,21 @@ fun FarmerFormScreen(
                                 value = state.fatherOrHusbandName,
                                 onValueChange = { v -> viewModel.updateForm { it.copy(fatherOrHusbandName = v) } },
                                 label = { Text("${strings.fatherHusbandName} *") },
+                                isError = state.errorMessage?.contains("Father", ignoreCase = true) == true && state.fatherOrHusbandName.isBlank(),
+                                supportingText = {
+                                    if (state.fatherOrHusbandName.isBlank()) {
+                                        Text(
+                                            if (isHindi) "अनिवार्य — बिल पर मुद्रित होगा" else "Mandatory — printed on bill",
+                                            color = if (state.errorMessage?.contains("Father", ignoreCase = true) == true) DangerRed else TextSecondary
+                                        )
+                                    }
+                                },
                                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("farmer_father_husband_input")
                             )
                             Spacer(Modifier.height(12.dp))
 
@@ -657,9 +668,11 @@ fun FarmerFormScreen(
                                         }
                                         if (state.wantsMembership == true) {
                                             Spacer(Modifier.height(10.dp))
+                                            val sharesNoteEn = if (viewModel.membershipFeeInr == 1100.0) " (110 shares × ₹10/share)" else ""
+                                            val sharesNoteHi = if (viewModel.membershipFeeInr == 1100.0) " (110 शेयर × ₹10/शेयर)" else ""
                                             Text(
-                                                text = if (isHindi) "किसान सदस्यता शुल्क $feeLabel कैसे जमा करना चाहता है? *"
-                                                else "How does the farmer want to pay the membership fee of $feeLabel? *",
+                                                text = if (isHindi) "किसान सदस्यता शेयर शुल्क $feeLabel$sharesNoteHi कैसे जमा करना चाहता है? *"
+                                                else "How does the farmer want to pay the membership fee of $feeLabel$sharesNoteEn? *",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 fontWeight = FontWeight.SemiBold
                                             )
@@ -693,8 +706,8 @@ fun FarmerFormScreen(
                                             }
                                             if (state.membershipPaymentMode == MembershipPaymentMode.DEDUCT_FROM_PRODUCE) {
                                                 Text(
-                                                    text = if (isHindi) "अगला बिल बनाते समय $feeLabel उपज राशि से अपने-आप कट जाएगा।"
-                                                    else "$feeLabel will be automatically selected for deduction during billing.",
+                                                    text = if (isHindi) "अगला बिल बनाते समय $feeLabel$sharesNoteHi उपज राशि से अपने-आप घटाया जाएगा (बिल में Member without registration दिखेगा)।"
+                                                    else "$feeLabel$sharesNoteEn will be deducted from the farmer's produce amount during billing (bill will show 'Member without registration').",
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = BhoomgaadiDarkGreen
                                                 )

@@ -86,6 +86,7 @@ class SettingsViewModel(private val repository: ProcurementRepository) : ViewMod
         deviceCode: String,
         procurementYear: Int,
         authorizedSignatory: String,
+        qualityManager: String,
         membershipFeeInr: Double,
         driveWebhookUrl: String,
         driveSyncSecret: String,
@@ -96,6 +97,7 @@ class SettingsViewModel(private val repository: ProcurementRepository) : ViewMod
         prefs.deviceCode = deviceCode
         prefs.procurementYear = procurementYear
         prefs.authorizedSignatory = authorizedSignatory
+        prefs.qualityManager = qualityManager
         prefs.membershipFeeInr = membershipFeeInr
         prefs.driveWebhookUrl = driveWebhookUrl
         prefs.driveSyncSecret = driveSyncSecret

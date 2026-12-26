@@ -33,7 +33,7 @@ object Routes {
     const val HOME = "home"
     const val FARMERS = "farmers"
     const val FARMER_FORM = "farmer_form?farmerUuid={farmerUuid}&aadhaar={aadhaar}"
-    const val CREATE_BILL = "create_bill?farmerUuid={farmerUuid}&editBillUuid={editBillUuid}"
+    const val CREATE_BILL = "create_bill?farmerUuid={farmerUuid}&editBillUuid={editBillUuid}&verified={verified}"
     const val RECEIPT_PREVIEW = "receipt_preview/{billUuid}"
     const val HISTORY = "history"
     const val BILL_DETAIL = "bill_detail/{billUuid}"
@@ -44,8 +44,8 @@ object Routes {
     fun farmerForm(farmerUuid: String = "", aadhaar: String = ""): String =
         "farmer_form?farmerUuid=$farmerUuid&aadhaar=$aadhaar"
 
-    fun createBill(farmerUuid: String = "", editBillUuid: String = ""): String =
-        "create_bill?farmerUuid=$farmerUuid&editBillUuid=$editBillUuid"
+    fun createBill(farmerUuid: String = "", editBillUuid: String = "", verified: Boolean = false): String =
+        "create_bill?farmerUuid=$farmerUuid&editBillUuid=$editBillUuid&verified=$verified"
 
     fun receiptPreview(billUuid: String): String = "receipt_preview/$billUuid"
 
@@ -100,12 +100,13 @@ fun BhoomgaadiNavHost(
         composable(Routes.FARMERS) {
             FarmerSearchScreen(
                 viewModel = farmerVm,
+                actorName = currentUser.displayName,
                 onBack = { navController.popBackStack() },
                 onAddFarmer = { aadhaar -> navController.navigate(Routes.farmerForm(aadhaar = aadhaar)) },
                 onEditFarmer = { uuid -> navController.navigate(Routes.farmerForm(farmerUuid = uuid)) },
                 onCreateBillForFarmer = { uuid ->
-                    createBillVm.startNewBill(preselectedFarmerUuid = uuid)
-                    navController.navigate(Routes.createBill(farmerUuid = uuid))
+                    createBillVm.startNewBill(preselectedFarmerUuid = uuid, alreadyVerified = true)
+                    navController.navigate(Routes.createBill(farmerUuid = uuid, verified = true))
                 }
             )
         }
@@ -146,17 +147,19 @@ fun BhoomgaadiNavHost(
             route = Routes.CREATE_BILL,
             arguments = listOf(
                 navArgument("farmerUuid") { type = NavType.StringType; defaultValue = "" },
-                navArgument("editBillUuid") { type = NavType.StringType; defaultValue = "" }
+                navArgument("editBillUuid") { type = NavType.StringType; defaultValue = "" },
+                navArgument("verified") { type = NavType.BoolType; defaultValue = false }
             )
         ) { entry ->
             val farmerUuid = entry.arguments?.getString("farmerUuid").orEmpty()
             val editBillUuid = entry.arguments?.getString("editBillUuid").orEmpty()
+            val alreadyVerified = entry.arguments?.getBoolean("verified") ?: false
 
-            LaunchedEffect(farmerUuid, editBillUuid) {
+            LaunchedEffect(farmerUuid, editBillUuid, alreadyVerified) {
                 if (editBillUuid.isNotBlank()) {
                     createBillVm.startEditExistingBill(editBillUuid)
                 } else if (farmerUuid.isNotBlank()) {
-                    createBillVm.preselectFarmerById(farmerUuid)
+                    createBillVm.preselectFarmerById(farmerUuid, alreadyVerified = alreadyVerified)
                 }
             }
 

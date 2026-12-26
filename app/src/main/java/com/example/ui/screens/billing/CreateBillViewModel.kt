@@ -74,11 +74,12 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
 
     val membershipFeeInr: Double get() = repository.prefs.membershipFeeInr
     val authorizedSignatory: String get() = repository.prefs.authorizedSignatory
+    val qualityManager: String get() = repository.prefs.qualityManager
 
     fun nextBillNumberPreview(): String =
         _uiState.value.draft.editingBillNumber ?: repository.prefs.nextBillNumberPreview()
 
-    fun startNewBill(preselectedFarmerUuid: String? = null) {
+    fun startNewBill(preselectedFarmerUuid: String? = null, alreadyVerified: Boolean = false) {
         _uiState.value = CreateBillUiState(
             draft = BillDraft(
                 procurementDateMillis = System.currentTimeMillis(),
@@ -86,7 +87,7 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
             )
         )
         if (!preselectedFarmerUuid.isNullOrBlank()) {
-            preselectFarmerById(preselectedFarmerUuid)
+            preselectFarmerById(preselectedFarmerUuid, alreadyVerified = alreadyVerified)
         }
     }
 
@@ -152,14 +153,14 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
         }
     }
 
-    fun preselectFarmerById(farmerUuid: String) {
+    fun preselectFarmerById(farmerUuid: String, alreadyVerified: Boolean = false) {
         viewModelScope.launch {
             val farmer = repository.getFarmerByUuid(farmerUuid) ?: return@launch
             val autoDeduct = farmer.membershipStatus == MembershipStatus.NON_MEMBER &&
                 farmer.membershipPaymentMode == MembershipPaymentMode.DEDUCT_FROM_PRODUCE.name
             _uiState.update { state ->
                 state.copy(
-                    step = BillWizardStep.BILL_INFO,
+                    step = if (alreadyVerified) BillWizardStep.BILL_INFO else BillWizardStep.VERIFY_FARMER,
                     startedWithPreselectedFarmer = true,
                     aadhaarInput = if (isPendingAadhaar(farmer.aadhaarNumber)) "" else farmer.aadhaarNumber,
                     farmerNotFoundAadhaar = null,
@@ -171,6 +172,42 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
                     errorMessage = null
                 )
             }
+        }
+    }
+
+    fun refreshSelectedFarmer() {
+        val currentUuid = _uiState.value.draft.selectedFarmer?.farmerUuid ?: return
+        viewModelScope.launch {
+            repository.getFarmerByUuid(currentUuid)?.let { fresh ->
+                _uiState.update { state ->
+                    state.copy(draft = state.draft.copy(selectedFarmer = fresh))
+                }
+            }
+        }
+    }
+
+    fun saveVerificationDocuments(
+        farmerUuid: String,
+        farmerPhotoPath: String,
+        idDocPhotoPath: String,
+        bankPassbookPhotoPath: String,
+        actorName: String,
+        onResult: (Result<FarmerEntity>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.updateFarmerDocuments(
+                farmerUuid = farmerUuid,
+                farmerPhotoPath = farmerPhotoPath,
+                idDocPhotoPath = idDocPhotoPath,
+                bankPassbookPhotoPath = bankPassbookPhotoPath,
+                actorName = actorName
+            )
+            res.onSuccess { updated ->
+                _uiState.update { state ->
+                    state.copy(draft = state.draft.copy(selectedFarmer = updated))
+                }
+            }
+            onResult(res)
         }
     }
 
@@ -272,6 +309,12 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
             _uiState.update { it.copy(errorMessage = "Enter valid No. of Bags and Weight per Bag (kg).") }
             return
         }
+        val cleanMoisture = moisturePercent.replace("%", "").trim()
+        val moistureVal = cleanMoisture.toDoubleOrNull()
+        if (cleanMoisture.isEmpty() || moistureVal == null || moistureVal < 0.0 || moistureVal > 100.0) {
+            _uiState.update { it.copy(errorMessage = "Moisture percentage is mandatory (enter 0 to 100).") }
+            return
+        }
         val netKg = bagCount * weightPerBagKg
         val effectiveRate = rateOverride?.takeIf { it > 0.0 } ?: product.ratePerKg
         val editingId = _uiState.value.editingLineId
@@ -286,7 +329,7 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
             ratePerKg = effectiveRate,
             lineAmount = netKg * effectiveRate,
             qualityGrade = "FAQ",
-            moisturePercent = moisturePercent.trim()
+            moisturePercent = cleanMoisture
         )
         _uiState.update { state ->
             val updatedLines = if (editingId != null) {
@@ -341,6 +384,14 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
                 return
             }
         }
+        if (target == BillWizardStep.SUMMARY && current.draft.hasInsufficientProduceForMembership) {
+            _uiState.update {
+                it.copy(
+                    errorMessage = "Produce value (Rs. ${String.format(java.util.Locale.US, "%.2f", current.draft.procurementAmountInr)}) is less than share membership fee (Rs. ${String.format(java.util.Locale.US, "%.0f", current.draft.appliedMembershipAmount)}). Select No or add more produce."
+                )
+            }
+            return
+        }
         _uiState.update {
             it.copy(
                 step = target,
@@ -353,6 +404,14 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
     fun confirmAndSaveBill(actor: UserEntity) {
         val state = _uiState.value
         if (state.isSubmitting) return
+        if (state.draft.hasInsufficientProduceForMembership) {
+            _uiState.update {
+                it.copy(
+                    errorMessage = "Produce value is less than the ₹${state.draft.appliedMembershipAmount.toInt()} share membership deduction."
+                )
+            }
+            return
+        }
         if (state.draft.isEditMode && state.draft.editReason.trim().length < 3) {
             _uiState.update { it.copy(errorMessage = "Please enter an edit reason before saving the revised bill.") }
             return

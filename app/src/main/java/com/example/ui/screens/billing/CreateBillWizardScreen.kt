@@ -28,6 +28,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.data.local.entities.FarmerEntity
@@ -65,6 +67,12 @@ fun CreateBillWizardScreen(
 
     LaunchedEffect(state.errorMessage) {
         state.errorMessage?.let { snackbarHostState.showSnackbar(it) }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (state.step == BillWizardStep.VERIFY_FARMER) {
+            viewModel.refreshSelectedFarmer()
+        }
     }
 
     fun handleBack() {
@@ -152,11 +160,27 @@ fun CreateBillWizardScreen(
                     BillWizardStep.VERIFY_FARMER -> {
                         val farmer = state.draft.selectedFarmer
                         if (farmer != null) {
-                            VerifyFarmerStep(
+                            FarmerVerificationFlowCard(
                                 farmer = farmer,
                                 onEditFarmer = { onEditFarmer(farmer.farmerUuid) },
-                                onContinue = { viewModel.navigateStep(BillWizardStep.BILL_INFO) },
-                                onBack = { viewModel.navigateStep(BillWizardStep.FIND_FARMER) }
+                                onSaveDocuments = { farmerPhoto, idDoc, passbook, onDone ->
+                                    viewModel.saveVerificationDocuments(
+                                        farmerUuid = farmer.farmerUuid,
+                                        farmerPhotoPath = farmerPhoto,
+                                        idDocPhotoPath = idDoc,
+                                        bankPassbookPhotoPath = passbook,
+                                        actorName = currentUser.displayName
+                                    ) { res -> onDone(res.isSuccess) }
+                                },
+                                onVerifiedCreateBill = { viewModel.navigateStep(BillWizardStep.BILL_INFO) },
+                                primaryButtonText = strings.continueText
+                            )
+                            FieldActionButton(
+                                text = strings.back,
+                                color = SlateTileBg,
+                                contentColor = TextPrimary,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { handleBack() }
                             )
                         }
                     }
@@ -209,6 +233,7 @@ fun CreateBillWizardScreen(
 
                     BillWizardStep.SUMMARY -> BillSummaryStep(
                         draft = state.draft,
+                        qualityManager = viewModel.qualityManager,
                         signatory = viewModel.authorizedSignatory,
                         billNoPreview = viewModel.nextBillNumberPreview(),
                         isSubmitting = state.isSubmitting,
@@ -878,11 +903,22 @@ private fun AddItemStep(
         )
 
         Spacer(Modifier.height(10.dp))
+        val cleanMoist = moistureText.replace("%", "").trim()
+        val moistVal = cleanMoist.toDoubleOrNull()
+        val moistInvalid = cleanMoist.isNotEmpty() && (moistVal == null || moistVal < 0.0 || moistVal > 100.0)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedTextField(
                 value = moistureText,
                 onValueChange = { moistureText = it.filter { c -> c.isDigit() || c == '.' || c == '%' }.take(6) },
-                label = { Text(if (isHindi) "नमी (%)" else "Moisture (%)") },
+                label = { Text(if (isHindi) "नमी (%) *" else "Moisture (%) *") },
+                isError = moistInvalid,
+                supportingText = {
+                    if (moistInvalid) {
+                        Text(if (isHindi) "0 से 100 के बीच" else "Enter 0–100", color = DangerRed)
+                    } else if (cleanMoist.isEmpty()) {
+                        Text(if (isHindi) "अनिवार्य" else "Mandatory")
+                    }
+                },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 shape = RoundedCornerShape(10.dp),
@@ -1155,6 +1191,9 @@ private fun MembershipStep(
         }
     }
 
+    val sharesDescEn = if (feeInr == 1100.0) "110 shares × ₹10/share = ₹1,100" else formatCurrencyWhole(feeInr)
+    val sharesDescHi = if (feeInr == 1100.0) "110 शेयर × ₹10/शेयर = ₹1,100" else formatCurrencyWhole(feeInr)
+
     SectionCard(title = strings.enrollMembership) {
         Row(
             modifier = Modifier
@@ -1171,7 +1210,7 @@ private fun MembershipStep(
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                if (isHindi) "हाँ, सदस्य बनाएं (${formatCurrencyWhole(feeInr)})" else "Yes, register as member (${formatCurrencyWhole(feeInr)})",
+                if (isHindi) "हाँ, उपज राशि से काटें ($sharesDescHi)" else "Yes, deduct from produce ($sharesDescEn)",
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.SemiBold
             )
@@ -1191,7 +1230,7 @@ private fun MembershipStep(
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                if (isHindi) "नहीं, सदस्यता नहीं चाहिए (₹ 0)" else "No, do not want membership (₹ 0)",
+                if (isHindi) "नहीं, अभी सदस्यता नहीं / नकद भुगतान (₹ 0)" else "No deduction / Paid in Cash (₹ 0)",
                 style = MaterialTheme.typography.bodyLarge
             )
         }
@@ -1207,9 +1246,9 @@ private fun MembershipStep(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     if (isHindi) {
-                        "हाँ चुनने पर बिल सेव होते ही किसान की स्थिति मास्टर डेटा में अपने आप 'सदस्य' हो जाएगी।"
+                        "हाँ चुनने पर सदस्यता शुल्क ($sharesDescHi) किसान की उपज राशि से घटाया जाएगा और प्रिंटेड बिल में 'Member without registration' दिखेगा।"
                     } else {
-                        "If you select Yes, the farmer's membership status will automatically update to Member in the Farmer Master after the bill is saved."
+                        "Selecting Yes deducts the membership share capital ($sharesDescEn) from the produce amount. The printed bill will show 'Member without registration'."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = SecondaryBlue
@@ -1219,19 +1258,39 @@ private fun MembershipStep(
 
         Spacer(Modifier.height(12.dp))
         Surface(
-            color = BhoomgaadiLightGreen,
+            color = if (draft.hasInsufficientProduceForMembership) DangerLightRed else BhoomgaadiLightGreen,
+            border = if (draft.hasInsufficientProduceForMembership) BorderStroke(1.dp, DangerRed) else null,
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text(strings.membershipFeeLabel, style = MaterialTheme.typography.labelMedium, color = BhoomgaadiDarkGreen)
-                Text(
-                    formatCurrencyWhole(draft.appliedMembershipAmount),
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontFamily = JetBrainsMono,
-                    color = BhoomgaadiDarkGreen
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                InfoRow(strings.procurementAmount, formatCurrency(draft.procurementAmountInr), boldValue = true, monoValue = true)
+                InfoRow(
+                    if (isHindi) "घटाएँ: सदस्यता शेयर शुल्क" else "Less: Membership Share Fee",
+                    if (draft.appliedMembershipAmount > 0.0) "- ${formatCurrency(draft.appliedMembershipAmount)}" else "₹ 0.00",
+                    boldValue = true,
+                    monoValue = true
                 )
+                HorizontalDivider(color = BorderGray)
+                InfoRow(
+                    strings.totalPayable,
+                    formatCurrency(draft.grandTotalAmount),
+                    boldValue = true,
+                    monoValue = true
+                )
+                if (draft.hasInsufficientProduceForMembership) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (isHindi) {
+                            "उपज की राशि सदस्यता शुल्क (${formatCurrencyWhole(draft.appliedMembershipAmount)}) से कम है। कृपया 'नहीं' चुनें या अधिक उपज जोड़ें।"
+                        } else {
+                            "Produce value is less than the ${formatCurrencyWhole(draft.appliedMembershipAmount)} share capital deduction. Select 'No' or add more produce."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DangerRed,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
     }
@@ -1248,6 +1307,7 @@ private fun MembershipStep(
             text = strings.continueText,
             icon = Icons.Filled.ArrowForward,
             color = BhoomgaadiDarkGreen,
+            enabled = !draft.hasInsufficientProduceForMembership,
             testTag = "bill_membership_continue_btn",
             modifier = Modifier.weight(1.3f),
             onClick = onContinue
@@ -1258,6 +1318,7 @@ private fun MembershipStep(
 @Composable
 private fun BillSummaryStep(
     draft: com.example.domain.model.BillDraft,
+    qualityManager: String,
     signatory: String,
     billNoPreview: String,
     isSubmitting: Boolean,
@@ -1279,15 +1340,17 @@ private fun BillSummaryStep(
                 ),
                 strings.farmerNameLabel to farmer?.farmerName.orEmpty(),
                 strings.fatherHusbandName to farmer?.fatherOrHusbandName.orEmpty(),
+                strings.shgNameLabel to farmer?.shgName.orEmpty().ifBlank { "-" },
                 "${strings.village} / ${strings.block}" to "${farmer?.village.orEmpty()}, ${farmer?.block.orEmpty()}",
                 strings.membershipStatusLabel to if (draft.membershipEnrolled) {
-                    "${if (isHindi) "नया सदस्य" else "New Member"} (${formatCurrencyWhole(draft.appliedMembershipAmount)})"
+                    "Member without registration (${formatCurrencyWhole(draft.appliedMembershipAmount)})"
                 } else {
                     farmer?.membershipStatus?.labelFor(strings.language).orEmpty()
                 },
                 strings.locationLabel to draft.selectedLocation?.locationName.orEmpty(),
                 strings.godownLabel to draft.selectedGodown?.godownName.orEmpty(),
                 strings.permanentGodown to (if (isHindi) "(लॉजिस्टिक्स द्वारा भरा जाएगा)" else "(Filled by logistics)"),
+                strings.qualityManager to qualityManager,
                 strings.authorizedSignatory to signatory
             )
         )
@@ -1304,7 +1367,7 @@ private fun BillSummaryStep(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("${idx + 1}. ${line.product.stockItemName}", fontWeight = FontWeight.SemiBold)
                     Text(
-                        "${line.bagCount} ${if (isHindi) "बोरी" else "bags"} × ${formatQty(line.weightPerBagKg)} kg = ${formatQty(line.netQuantityKg)} kg @ ₹${formatQty(line.ratePerKg)}",
+                        "${line.bagCount} ${if (isHindi) "बोरी" else "bags"} × ${formatQty(line.weightPerBagKg)} kg = ${formatQty(line.netQuantityKg)} kg • ${if (isHindi) "नमी" else "M"}:${line.moisturePercent}% @ ₹${formatQty(line.ratePerKg)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -1320,7 +1383,14 @@ private fun BillSummaryStep(
         InfoRow(strings.totalBags, draft.totalBags.toString(), boldValue = true)
         InfoRow(strings.totalWeightKg, formatQty(draft.totalQuantityKg), boldValue = true, monoValue = true)
         InfoRow(strings.procurementAmount, formatCurrency(draft.procurementAmountInr), boldValue = true, monoValue = true)
-        InfoRow(strings.membershipFeeLabel, formatCurrency(draft.appliedMembershipAmount), boldValue = true, monoValue = true)
+        if (draft.appliedMembershipAmount > 0.0) {
+            val dedLabel = if (draft.appliedMembershipAmount == 1100.0) {
+                "Less: ${strings.membershipFeeLabel} (110 × ₹10)"
+            } else {
+                "Less: ${strings.membershipFeeLabel}"
+            }
+            InfoRow(dedLabel, "- ${formatCurrency(draft.appliedMembershipAmount)}", boldValue = true, monoValue = true)
+        }
 
         Spacer(Modifier.height(8.dp))
         Surface(

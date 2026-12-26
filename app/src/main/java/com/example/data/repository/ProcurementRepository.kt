@@ -568,6 +568,35 @@ class ProcurementRepository(
             }
         }
 
+    suspend fun updateFarmerDocuments(
+        farmerUuid: String,
+        farmerPhotoPath: String,
+        idDocPhotoPath: String,
+        bankPassbookPhotoPath: String,
+        actorName: String = prefs.operatorName
+    ): Result<FarmerEntity> = withContext(Dispatchers.IO) {
+        runCatching {
+            val existing = db.farmerDao().getFarmerByUuid(farmerUuid)
+                ?: throw IllegalStateException("Farmer record not found.")
+            val updated = existing.copy(
+                farmerPhotoPath = farmerPhotoPath,
+                idDocPhotoPath = idDocPhotoPath,
+                bankPassbookPhotoPath = bankPassbookPhotoPath,
+                updatedAt = System.currentTimeMillis(),
+                syncStatus = SyncStatus.PENDING
+            )
+            db.farmerDao().updateFarmer(updated)
+            logAudit(
+                actionType = AuditActionType.FARMER_UPDATED,
+                entityType = "Farmer",
+                entityId = updated.farmerUuid,
+                summary = "Verification documents updated for ${updated.farmerName}",
+                actorOverride = actorName
+            )
+            updated
+        }
+    }
+
     // ==================== MASTER DATA ====================
     fun observeAllProducts(): Flow<List<ProductEntity>> = db.masterDao().observeAllProducts()
     fun observeActiveProducts(): Flow<List<ProductEntity>> = db.masterDao().observeProductsByStatus(RecordStatus.ACTIVE)
@@ -694,6 +723,11 @@ class ProcurementRepository(
                 val location = draft.selectedLocation ?: throw IllegalArgumentException("Please select a procurement location.")
                 val godown = draft.selectedGodown ?: throw IllegalArgumentException("Please select a temporary godown.")
                 if (draft.lines.isEmpty()) throw IllegalArgumentException("Please add at least one produce item.")
+                if (draft.hasInsufficientProduceForMembership) {
+                    throw IllegalArgumentException(
+                        "Produce amount (Rs. ${String.format(Locale.US, "%.2f", draft.procurementAmountInr)}) is less than share membership fee (Rs. ${String.format(Locale.US, "%.2f", draft.appliedMembershipAmount)}). Cannot deduct from produce."
+                    )
+                }
 
                 val now = System.currentTimeMillis()
                 val billMillis = draft.procurementDateMillis
@@ -717,6 +751,8 @@ class ProcurementRepository(
                     billDateIso = dateIso,
                     farmerUuid = farmer.farmerUuid,
                     farmerNameSnapshot = farmer.farmerName,
+                    farmerFatherOrHusbandSnapshot = farmer.fatherOrHusbandName,
+                    farmerShgNameSnapshot = farmer.shgName,
                     farmerAadhaarSnapshot = farmer.aadhaarNumber,
                     farmerVillageSnapshot = farmer.village,
                     farmerBlockSnapshot = farmer.block,
@@ -740,6 +776,7 @@ class ProcurementRepository(
                     weighingSlipRef = "",
                     remarks = draft.remarks.trim(),
                     operatorName = actor.displayName,
+                    qualityManagerSnapshot = prefs.qualityManager,
                     authorizedSignatory = prefs.authorizedSignatory,
                     billStatus = BillStatus.CONFIRMED,
                     revisionNumber = 0,
@@ -833,6 +870,11 @@ class ProcurementRepository(
                     throw IllegalArgumentException("Please enter a short reason for editing this bill.")
                 }
                 if (draft.lines.isEmpty()) throw IllegalArgumentException("Bill must contain at least one item.")
+                if (draft.hasInsufficientProduceForMembership) {
+                    throw IllegalArgumentException(
+                        "Produce amount (Rs. ${String.format(Locale.US, "%.2f", draft.procurementAmountInr)}) is less than share membership fee (Rs. ${String.format(Locale.US, "%.2f", draft.appliedMembershipAmount)}). Cannot deduct from produce."
+                    )
+                }
 
                 val location = draft.selectedLocation ?: throw IllegalArgumentException("Please select a location.")
                 val godown = draft.selectedGodown ?: throw IllegalArgumentException("Please select a temporary godown.")

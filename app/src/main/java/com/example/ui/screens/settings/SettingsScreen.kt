@@ -164,6 +164,7 @@ private fun GeneralSettingsTab(
     var deviceCode by remember { mutableStateOf(prefs.deviceCode) }
     var seasonYear by remember { mutableStateOf(prefs.procurementYear.toString()) }
     var signatory by remember { mutableStateOf(prefs.authorizedSignatory) }
+    var qualityManager by remember { mutableStateOf(prefs.qualityManager) }
     var membershipFee by remember { mutableStateOf(prefs.membershipFeeInr.toInt().toString()) }
     var driveWebhookUrl by remember { mutableStateOf(prefs.driveWebhookUrl) }
     var driveSyncSecret by remember { mutableStateOf(prefs.driveSyncSecret) }
@@ -259,7 +260,21 @@ private fun GeneralSettingsTab(
             label = { Text(strings.authorizedSignatory) },
             singleLine = true,
             shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_authorized_signatory_input")
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = qualityManager,
+            onValueChange = { if (isAdmin) qualityManager = it },
+            readOnly = !isAdmin,
+            label = { Text(strings.qualityManager) },
+            singleLine = true,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_quality_manager_input")
         )
         Spacer(Modifier.height(10.dp))
         HorizontalDivider(color = BorderGray)
@@ -446,6 +461,7 @@ private fun GeneralSettingsTab(
                         deviceCode = deviceCode.ifBlank { "DNT-KTK" },
                         procurementYear = seasonYear.toIntOrNull() ?: 2026,
                         authorizedSignatory = signatory.ifBlank { strings.authorizedSignatory },
+                        qualityManager = qualityManager.ifBlank { strings.qualityManager },
                         membershipFeeInr = membershipFee.toDoubleOrNull() ?: 1100.0,
                         driveWebhookUrl = driveWebhookUrl,
                         driveSyncSecret = driveSyncSecret,

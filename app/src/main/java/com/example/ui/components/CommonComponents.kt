@@ -443,6 +443,14 @@ fun maskBankAccount(accountNumber: String, emptyText: String = "None"): String {
     return if (maskedCount == 0) visible else "${"X".repeat(maskedCount)}$visible"
 }
 
+fun maskBankAccountLast4(accountNumber: String, emptyText: String = "None"): String {
+    val trimmed = accountNumber.trim()
+    if (trimmed.isBlank()) return emptyText
+    val visible = trimmed.takeLast(4)
+    val maskedCount = (trimmed.length - visible.length).coerceAtLeast(0)
+    return if (maskedCount == 0) visible else "${"X".repeat(maskedCount)}$visible"
+}
+
 fun isNumericSearchQuery(rawQuery: String): Boolean {
     val compact = rawQuery.trim().replace(" ", "").replace("-", "")
     return compact.isNotEmpty() && compact.all { it.isDigit() }

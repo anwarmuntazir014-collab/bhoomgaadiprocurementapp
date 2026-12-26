@@ -21,6 +21,10 @@ class AppPreferences(context: Context) {
         get() = prefs.getString("authorized_signatory", "Center In-Charge") ?: "Center In-Charge"
         set(value) = prefs.edit().putString("authorized_signatory", value.trim()).apply()
 
+    var qualityManager: String
+        get() = prefs.getString("quality_manager", "Quality Manager") ?: "Quality Manager"
+        set(value) = prefs.edit().putString("quality_manager", value.trim()).apply()
+
     var operatorName: String
         get() = prefs.getString("operator_name", "Field Officer") ?: "Field Officer"
         set(value) = prefs.edit().putString("operator_name", value.trim()).apply()

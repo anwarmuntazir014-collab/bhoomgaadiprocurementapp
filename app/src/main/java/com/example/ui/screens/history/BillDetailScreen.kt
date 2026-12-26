@@ -89,7 +89,7 @@ fun BillDetailScreen(
         val h = current.header
         val isCancelled = h.billStatus == BillStatus.CANCELLED
         val canEdit = viewModel.canEditBill(h, currentUser)
-        val procAmt = if (h.procurementAmountInr > 0.0) h.procurementAmountInr else (h.totalAmountInr - h.membershipAmountInr)
+        val procAmt = if (h.procurementAmountInr > 0.0) h.procurementAmountInr else (h.totalAmountInr + h.membershipAmountInr)
 
         Box(
             modifier = Modifier
@@ -148,13 +148,15 @@ fun BillDetailScreen(
                     KeyValueTable(
                         rows = listOf(
                             strings.farmerNameLabel to h.farmerNameSnapshot,
+                            strings.fatherHusbandName to h.farmerFatherOrHusbandSnapshot.ifBlank { "-" },
                             strings.aadhaar12Digit to maskAadhaar(
                                 h.farmerAadhaarSnapshot,
                                 if (language == com.example.domain.model.AppLanguage.HINDI) "आधार लंबित" else "Aadhaar Pending"
                             ),
                             "${strings.village} / ${strings.block}" to "${h.farmerVillageSnapshot}, ${h.farmerBlockSnapshot}",
+                            strings.shgNameLabel to h.farmerShgNameSnapshot.ifBlank { "-" },
                             strings.membershipStatusLabel to if (h.membershipEnrolled) {
-                                "${strings.membershipFeeLabel} (₹${h.membershipAmountInr.toInt()})"
+                                "Member without registration (₹${h.membershipAmountInr.toInt()})"
                             } else {
                                 h.farmerMembershipSnapshot.labelFor(language)
                             },
@@ -172,6 +174,7 @@ fun BillDetailScreen(
                         rows = listOf(
                             strings.locationLabel to h.locationNameSnapshot,
                             strings.godownLabel to h.godownNameSnapshot,
+                            strings.qualityManager to h.qualityManagerSnapshot.ifBlank { "-" },
                             strings.authorizedSignatory to h.authorizedSignatory,
                             strings.displayName to h.operatorName
                         )
@@ -206,7 +209,12 @@ fun BillDetailScreen(
                     InfoRow(strings.totalWeightKg, formatQty(h.totalQuantityKg), boldValue = true, monoValue = true)
                     InfoRow(strings.procurementAmount, formatCurrency(procAmt), boldValue = true, monoValue = true)
                     if (h.membershipAmountInr > 0.0) {
-                        InfoRow(strings.membershipFeeLabel, formatCurrency(h.membershipAmountInr), boldValue = true, monoValue = true)
+                        val dedTitle = if (h.membershipAmountInr == 1100.0) {
+                            "Less: ${strings.membershipFeeLabel} (110 × ₹10)"
+                        } else {
+                            "Less: ${strings.membershipFeeLabel}"
+                        }
+                        InfoRow(dedTitle, "- ${formatCurrency(h.membershipAmountInr)}", boldValue = true, monoValue = true)
                     }
 
                     Spacer(Modifier.height(8.dp))

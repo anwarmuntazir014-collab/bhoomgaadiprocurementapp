@@ -177,7 +177,7 @@ class CsvExportManager(
         )
         bills.forEach { b ->
             val h = b.header
-            val procAmt = if (h.procurementAmountInr > 0.0) h.procurementAmountInr else (h.totalAmountInr - h.membershipAmountInr)
+            val procAmt = if (h.procurementAmountInr > 0.0) h.procurementAmountInr else (h.totalAmountInr + h.membershipAmountInr)
             rows.add(
                 listOf(
                     h.billNumber, dateFmt.format(Date(h.billDateMillis)), h.billStatus.label,

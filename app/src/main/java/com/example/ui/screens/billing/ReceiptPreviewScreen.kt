@@ -156,7 +156,7 @@ fun ReceiptPreviewScreen(
             return@BhoomgaadiScaffold
         }
         val h = current.header
-        val procAmt = if (h.procurementAmountInr > 0.0) h.procurementAmountInr else (h.totalAmountInr - h.membershipAmountInr)
+        val procAmt = if (h.procurementAmountInr > 0.0) h.procurementAmountInr else (h.totalAmountInr + h.membershipAmountInr)
 
         Box(
             modifier = Modifier
@@ -279,8 +279,18 @@ fun ReceiptPreviewScreen(
 
                         Spacer(Modifier.height(8.dp))
                         ReceiptMetaLine(strings.farmerNameLabel, h.farmerNameSnapshot)
+                        ReceiptMetaLine(strings.fatherHusbandName, h.farmerFatherOrHusbandSnapshot.ifBlank { "-" })
                         ReceiptMetaLine(strings.aadhaar12Digit, maskAadhaar(h.farmerAadhaarSnapshot))
                         ReceiptMetaLine("${strings.village} / ${strings.block}", "${h.farmerVillageSnapshot}, ${h.farmerBlockSnapshot}")
+                        ReceiptMetaLine(strings.shgNameLabel, h.farmerShgNameSnapshot.ifBlank { "-" })
+                        ReceiptMetaLine(
+                            strings.membershipStatusLabel,
+                            when {
+                                h.membershipEnrolled -> "Member without registration"
+                                h.farmerMemberCodeSnapshot.isNotBlank() -> "${h.farmerMembershipSnapshot.labelFor(strings.language)} (${h.farmerMemberCodeSnapshot})"
+                                else -> h.farmerMembershipSnapshot.labelFor(strings.language)
+                            }
+                        )
                         ReceiptMetaLine(strings.locationLabel, h.locationNameSnapshot)
                         ReceiptMetaLine(strings.godownLabel, h.godownNameSnapshot)
                         ReceiptMetaLine(strings.permanentGodown, "____________________")
@@ -327,7 +337,17 @@ fun ReceiptPreviewScreen(
                             Text("${strings.totalWeightKg} : ${formatQty(h.totalQuantityKg)}", fontSize = 12.sp)
                             Text("${strings.procurementAmount} : ${formatCurrency(procAmt)}", fontSize = 12.sp)
                             if (h.membershipAmountInr > 0.0) {
-                                Text("${strings.membershipFeeLabel} : ${formatCurrency(h.membershipAmountInr)}", fontSize = 12.sp)
+                                val feeTitle = if (h.membershipAmountInr == 1100.0) {
+                                    "Less: ${strings.membershipFeeLabel} (110 × ₹10)"
+                                } else {
+                                    "Less: ${strings.membershipFeeLabel}"
+                                }
+                                Text(
+                                    "$feeTitle : - ${formatCurrency(h.membershipAmountInr)}",
+                                    fontSize = 12.sp,
+                                    color = DangerRed,
+                                    fontWeight = FontWeight.Medium
+                                )
                             }
                             Text(
                                 "${strings.totalPayable} : ${formatCurrency(h.totalAmountInr)}",
@@ -337,15 +357,25 @@ fun ReceiptPreviewScreen(
                             )
                         }
 
-                        Spacer(Modifier.height(26.dp))
+                        Spacer(Modifier.height(24.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            SigBlock(strings.farmerSignature)
-                            SigBlock(strings.qualityManager)
-                            SigBlock(strings.authorizedSignatory)
+                            SigBlock(strings.farmerSignature, "")
+                            SigBlock("Warehousing Officer", "")
+                            SigBlock(strings.qualityManager, h.qualityManagerSnapshot)
+                            SigBlock("Center In-Charge", h.authorizedSignatory)
                         }
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = "This is a Computer Generated Bill",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
             }
@@ -362,10 +392,13 @@ private fun ReceiptMetaLine(label: String, value: String) {
 }
 
 @Composable
-private fun SigBlock(label: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(modifier = Modifier.width(86.dp).height(1.dp).background(TextPrimary))
+private fun SigBlock(label: String, name: String = "") {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(min = 66.dp, max = 90.dp)) {
+        Box(modifier = Modifier.width(66.dp).height(1.dp).background(TextPrimary))
         Spacer(Modifier.height(3.dp))
-        Text(label, fontSize = 10.sp, color = TextSecondary, textAlign = TextAlign.Center)
+        Text(label, fontSize = 8.8.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary, textAlign = TextAlign.Center, lineHeight = 11.sp)
+        if (name.isNotBlank()) {
+            Text(name, fontSize = 8.sp, color = TextPrimary, textAlign = TextAlign.Center, lineHeight = 10.sp, maxLines = 1)
+        }
     }
 }

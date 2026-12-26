@@ -37,5 +37,7 @@ data class BillDraft(
     val totalQuantityKg: Double get() = lines.sumOf { it.netQuantityKg }
     val procurementAmountInr: Double get() = lines.sumOf { it.lineAmount }
     val appliedMembershipAmount: Double get() = if (membershipEnrolled) membershipFeeInr else 0.0
-    val grandTotalAmount: Double get() = procurementAmountInr + appliedMembershipAmount
+    val hasInsufficientProduceForMembership: Boolean
+        get() = membershipEnrolled && procurementAmountInr < appliedMembershipAmount
+    val grandTotalAmount: Double get() = (procurementAmountInr - appliedMembershipAmount).coerceAtLeast(0.0)
 }

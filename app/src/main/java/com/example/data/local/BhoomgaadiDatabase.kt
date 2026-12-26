@@ -25,7 +25,7 @@ import com.example.data.local.entities.*
         BillItemEntity::class,
         AuditLogEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -150,6 +150,14 @@ abstract class BhoomgaadiDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE BillHeaders ADD COLUMN farmerFatherOrHusbandSnapshot TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE BillHeaders ADD COLUMN farmerShgNameSnapshot TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE BillHeaders ADD COLUMN qualityManagerSnapshot TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): BhoomgaadiDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: buildDatabase(context.applicationContext).also { INSTANCE = it }
@@ -169,7 +177,7 @@ abstract class BhoomgaadiDatabase : RoomDatabase() {
                 BhoomgaadiDatabase::class.java,
                 DB_NAME
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
         }
 
