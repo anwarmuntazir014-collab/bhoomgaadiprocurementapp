@@ -156,7 +156,11 @@ fun BillDetailScreen(
                             "${strings.village} / ${strings.block}" to "${h.farmerVillageSnapshot}, ${h.farmerBlockSnapshot}",
                             strings.shgNameLabel to h.farmerShgNameSnapshot.ifBlank { "-" },
                             strings.membershipStatusLabel to if (h.membershipEnrolled) {
-                                "Member without registration (₹${h.membershipAmountInr.toInt()})"
+                                if (h.membershipPaymentMode.equals("CASH", ignoreCase = true) || h.membershipAmountInr <= 0.0) {
+                                    "Member without registration (Paid in Cash)"
+                                } else {
+                                    "Member without registration (₹${h.membershipAmountInr.toInt()} deducted)"
+                                }
                             } else {
                                 h.farmerMembershipSnapshot.labelFor(language)
                             },
@@ -215,6 +219,8 @@ fun BillDetailScreen(
                             "Less: ${strings.membershipFeeLabel}"
                         }
                         InfoRow(dedTitle, "- ${formatCurrency(h.membershipAmountInr)}", boldValue = true, monoValue = true)
+                    } else if (h.membershipEnrolled && h.membershipPaymentMode.equals("CASH", ignoreCase = true)) {
+                        InfoRow("${strings.membershipFeeLabel} (Cash)", "Paid in Cash", boldValue = true)
                     }
 
                     Spacer(Modifier.height(8.dp))

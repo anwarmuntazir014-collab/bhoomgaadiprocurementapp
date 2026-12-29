@@ -772,6 +772,7 @@ class ProcurementRepository(
                     procurementAmountInr = draft.procurementAmountInr,
                     membershipEnrolled = draft.membershipEnrolled,
                     membershipAmountInr = draft.appliedMembershipAmount,
+                    membershipPaymentMode = if (draft.membershipEnrolled) draft.membershipPaymentMode.name else "",
                     totalAmountInr = draft.grandTotalAmount,
                     weighingSlipRef = "",
                     remarks = draft.remarks.trim(),
@@ -821,6 +822,7 @@ class ProcurementRepository(
                     db.farmerDao().updateFarmer(
                         farmer.copy(
                             membershipStatus = MembershipStatus.MEMBER,
+                            membershipPaymentMode = draft.membershipPaymentMode.name,
                             updatedAt = now
                         )
                     )
@@ -894,6 +896,7 @@ class ProcurementRepository(
                     procurementAmountInr = draft.procurementAmountInr,
                     membershipEnrolled = draft.membershipEnrolled,
                     membershipAmountInr = draft.appliedMembershipAmount,
+                    membershipPaymentMode = if (draft.membershipEnrolled) draft.membershipPaymentMode.name else "",
                     totalAmountInr = draft.grandTotalAmount,
                     weighingSlipRef = "",
                     remarks = draft.remarks.trim(),

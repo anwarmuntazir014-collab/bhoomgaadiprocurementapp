@@ -25,8 +25,8 @@ jobs:
       - name: Read app version from Gradle
         id: meta
         run: |
-          VERSION_CODE="$(grep -E '^\s*versionCode\s*=\s*[0-9]+' app/build.gradle.kts | head -n 1 | sed -E 's/.*=\s*([0-9]+).*/\1/')"
-          VERSION_NAME="$(grep -E '^\s*versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n 1 | sed -E 's/.*=\s*"([^"]+)".*/\1/')"
+          VERSION_CODE="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' app/build.gradle.kts | sed -n '1p')"
+          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | sed -n '1p')"
           if [ -z "$VERSION_CODE" ] || [ -z "$VERSION_NAME" ]; then
             echo "ERROR: Could not parse versionCode or versionName from app/build.gradle.kts"
             exit 1
@@ -51,22 +51,34 @@ jobs:
           java-version: "21"
           distribution: "temurin"
 
-      - name: Configure pre-installed Android SDK & accept licenses
+      - name: Configure Android SDK & accept licenses
         run: |
           SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
 
-          SDKMANAGER="$(find "$SDK_DIR/cmdline-tools" -maxdepth 3 -name sdkmanager 2>/dev/null | head -n 1)"
+          SDKMANAGER="$(find "$SDK_DIR/cmdline-tools" -maxdepth 3 -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
           if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager not found under $SDK_DIR/cmdline-tools"
+            echo "ERROR: sdkmanager not found under $SDK_DIR/cmdline-tools"
             exit 1
           fi
           echo "Using sdkmanager: $SDKMANAGER"
 
+          # Accept licenses without failing on SIGPIPE from `yes`
+          set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null || true
-          "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-36"
-          "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-36.1" || true
+          set -o pipefail
+
+          # Install required SDK packages; if cmdline-tools is too old for android-36.1, update it first and retry.
+          if ! "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0"; then
+            echo "Retrying after updating cmdline-tools;latest..."
+            "$SDKMANAGER" --sdk_root="$SDK_DIR" "cmdline-tools;latest"
+            SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+            set +o pipefail
+            yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null || true
+            set -o pipefail
+            "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0"
+          fi
 
       - name: Restore fixed signing keystore (never generate random key)
         env:
@@ -91,7 +103,8 @@ jobs:
           fi
 
           echo "Keystore certificate details:"
-          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "Alias name:|Owner:|SHA1:|SHA256:"
+          KEYTOOL_OUT="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey)"
+          printf '%s\n' "$KEYTOOL_OUT" | grep -E "Alias name:|Owner:|SHA1:|SHA256:"
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
@@ -104,12 +117,27 @@ jobs:
       - name: Verify APK version & signing certificate
         run: |
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          BUILD_TOOLS_DIR="$(ls -d "$ANDROID_SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
+          if [ ! -s "$APK_PATH" ]; then
+            echo "ERROR: Expected APK not found at $APK_PATH"
+            exit 1
+          fi
+
+          BUILD_TOOLS_DIR="$ANDROID_SDK_ROOT/build-tools/36.0.0"
+          if [ ! -x "$BUILD_TOOLS_DIR/aapt2" ]; then
+            BUILD_TOOLS_DIR="$(find "$ANDROID_SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          fi
+          echo "Using build-tools: $BUILD_TOOLS_DIR"
+
+          # Capture full output first so `set -o pipefail` never fails with SIGPIPE (exit 141) from `head`.
+          BADGING="$("$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_PATH")"
           echo "=== APK Metadata ==="
-          "$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_PATH" | head -n 5
+          printf '%s\n' "$BADGING" | sed -n '1,5p'
+
           echo "=== APK Signer Certificate ==="
           "$BUILD_TOOLS_DIR/apksigner" verify --print-certs "$APK_PATH"
+
           cp "$APK_PATH" "${{ steps.meta.outputs.apk_name }}"
+          ls -lh "${{ steps.meta.outputs.apk_name }}"
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
@@ -118,7 +146,7 @@ jobs:
           path: ${{ steps.meta.outputs.apk_name }}
 
       - name: Publish APK to GitHub Releases
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ steps.meta.outputs.release_tag }}
@@ -126,4 +154,4 @@ jobs:
           body: "Automated build of Bhoomgaadi Procurement ${{ steps.meta.outputs.release_tag }} (versionCode ${{ steps.meta.outputs.version_code }}). Uses fixed signing keystore for direct in-place upgrades without uninstalling."
           files: ${{ steps.meta.outputs.apk_name }}
           fail_on_unmatched_files: true
-          make_latest: true
+          make_latest: "true"

@@ -143,6 +143,13 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
                     selectedGodown = selectedGdw,
                     lines = mappedLines,
                     membershipEnrolled = existing.header.membershipEnrolled,
+                    membershipPaymentMode = runCatching {
+                        MembershipPaymentMode.valueOf(existing.header.membershipPaymentMode)
+                    }.getOrDefault(
+                        if (existing.header.membershipEnrolled && existing.header.membershipAmountInr <= 0.0) {
+                            MembershipPaymentMode.CASH
+                        } else MembershipPaymentMode.DEDUCT_FROM_PRODUCE
+                    ),
                     membershipFeeInr = if (existing.header.membershipAmountInr > 0.0) {
                         existing.header.membershipAmountInr
                     } else repository.prefs.membershipFeeInr,
@@ -156,8 +163,9 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
     fun preselectFarmerById(farmerUuid: String, alreadyVerified: Boolean = false) {
         viewModelScope.launch {
             val farmer = repository.getFarmerByUuid(farmerUuid) ?: return@launch
+            val savedMode = runCatching { MembershipPaymentMode.valueOf(farmer.membershipPaymentMode) }.getOrNull()
             val autoDeduct = farmer.membershipStatus == MembershipStatus.NON_MEMBER &&
-                farmer.membershipPaymentMode == MembershipPaymentMode.DEDUCT_FROM_PRODUCE.name
+                savedMode == MembershipPaymentMode.DEDUCT_FROM_PRODUCE
             _uiState.update { state ->
                 state.copy(
                     step = if (alreadyVerified) BillWizardStep.BILL_INFO else BillWizardStep.VERIFY_FARMER,
@@ -167,6 +175,7 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
                     draft = state.draft.copy(
                         selectedFarmer = farmer,
                         membershipEnrolled = autoDeduct,
+                        membershipPaymentMode = savedMode ?: MembershipPaymentMode.DEDUCT_FROM_PRODUCE,
                         membershipFeeInr = repository.prefs.membershipFeeInr
                     ),
                     errorMessage = null
@@ -224,8 +233,9 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
         viewModelScope.launch {
             val farmer = repository.getFarmerByAadhaar(digits)
             if (farmer != null) {
+                val savedMode = runCatching { MembershipPaymentMode.valueOf(farmer.membershipPaymentMode) }.getOrNull()
                 val autoDeduct = farmer.membershipStatus == MembershipStatus.NON_MEMBER &&
-                    farmer.membershipPaymentMode == MembershipPaymentMode.DEDUCT_FROM_PRODUCE.name
+                    savedMode == MembershipPaymentMode.DEDUCT_FROM_PRODUCE
                 _uiState.update {
                     it.copy(
                         step = BillWizardStep.VERIFY_FARMER,
@@ -233,6 +243,7 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
                         draft = it.draft.copy(
                             selectedFarmer = farmer,
                             membershipEnrolled = autoDeduct,
+                            membershipPaymentMode = savedMode ?: MembershipPaymentMode.DEDUCT_FROM_PRODUCE,
                             membershipFeeInr = repository.prefs.membershipFeeInr
                         ),
                         errorMessage = null
@@ -247,8 +258,9 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
     }
 
     fun selectFarmerFromList(farmer: FarmerEntity) {
+        val savedMode = runCatching { MembershipPaymentMode.valueOf(farmer.membershipPaymentMode) }.getOrNull()
         val autoDeduct = farmer.membershipStatus == MembershipStatus.NON_MEMBER &&
-            farmer.membershipPaymentMode == MembershipPaymentMode.DEDUCT_FROM_PRODUCE.name
+            savedMode == MembershipPaymentMode.DEDUCT_FROM_PRODUCE
         _uiState.update {
             it.copy(
                 step = BillWizardStep.VERIFY_FARMER,
@@ -257,6 +269,7 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
                 draft = it.draft.copy(
                     selectedFarmer = farmer,
                     membershipEnrolled = autoDeduct,
+                    membershipPaymentMode = savedMode ?: MembershipPaymentMode.DEDUCT_FROM_PRODUCE,
                     membershipFeeInr = repository.prefs.membershipFeeInr
                 ),
                 errorMessage = null
@@ -284,12 +297,30 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
     }
 
     fun setMembershipEnrolled(enroll: Boolean) {
-        _uiState.update {
-            it.copy(
-                draft = it.draft.copy(
+        setMembershipSelection(
+            enroll = enroll,
+            mode = _uiState.value.draft.membershipPaymentMode
+        )
+    }
+
+    fun setMembershipSelection(enroll: Boolean, mode: MembershipPaymentMode) {
+        _uiState.update { state ->
+            val fee = repository.prefs.membershipFeeInr
+            val resolvedMode = if (enroll &&
+                mode == MembershipPaymentMode.DEDUCT_FROM_PRODUCE &&
+                state.draft.procurementAmountInr < fee
+            ) {
+                MembershipPaymentMode.CASH
+            } else {
+                mode
+            }
+            state.copy(
+                draft = state.draft.copy(
                     membershipEnrolled = enroll,
-                    membershipFeeInr = repository.prefs.membershipFeeInr
-                )
+                    membershipPaymentMode = resolvedMode,
+                    membershipFeeInr = fee
+                ),
+                errorMessage = null
             )
         }
     }
@@ -383,11 +414,31 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
                 _uiState.update { it.copy(step = BillWizardStep.SUMMARY, errorMessage = null) }
                 return
             }
+            // Only two choices exist for non-members: Deduct from Produce or Pay in Cash.
+            // Auto-switch to Cash when produce value is below the membership fee.
+            val fee = repository.prefs.membershipFeeInr
+            val resolvedMode = if (current.draft.procurementAmountInr < fee) {
+                MembershipPaymentMode.CASH
+            } else {
+                current.draft.membershipPaymentMode
+            }
+            _uiState.update {
+                it.copy(
+                    step = BillWizardStep.MEMBERSHIP,
+                    draft = it.draft.copy(
+                        membershipEnrolled = true,
+                        membershipPaymentMode = resolvedMode,
+                        membershipFeeInr = fee
+                    ),
+                    errorMessage = null
+                )
+            }
+            return
         }
         if (target == BillWizardStep.SUMMARY && current.draft.hasInsufficientProduceForMembership) {
             _uiState.update {
                 it.copy(
-                    errorMessage = "Produce value (Rs. ${String.format(java.util.Locale.US, "%.2f", current.draft.procurementAmountInr)}) is less than share membership fee (Rs. ${String.format(java.util.Locale.US, "%.0f", current.draft.appliedMembershipAmount)}). Select No or add more produce."
+                    errorMessage = "Produce value (Rs. ${String.format(java.util.Locale.US, "%.2f", current.draft.procurementAmountInr)}) is less than ₹${current.draft.membershipFeeInr.toInt()}. Select 'Pay in Cash' for membership."
                 )
             }
             return
@@ -407,7 +458,7 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
         if (state.draft.hasInsufficientProduceForMembership) {
             _uiState.update {
                 it.copy(
-                    errorMessage = "Produce value is less than the ₹${state.draft.appliedMembershipAmount.toInt()} share membership deduction."
+                    errorMessage = "Produce value is less than ₹${state.draft.membershipFeeInr.toInt()}. Select 'Pay in Cash' for membership."
                 )
             }
             return

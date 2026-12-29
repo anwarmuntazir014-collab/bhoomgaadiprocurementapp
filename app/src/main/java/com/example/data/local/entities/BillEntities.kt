@@ -56,6 +56,7 @@ data class BillHeaderEntity(
     val procurementAmountInr: Double = 0.0,
     val membershipEnrolled: Boolean = false,
     val membershipAmountInr: Double = 0.0,
+    val membershipPaymentMode: String = "",
     val totalAmountInr: Double,
     val weighingSlipRef: String,
     val remarks: String,

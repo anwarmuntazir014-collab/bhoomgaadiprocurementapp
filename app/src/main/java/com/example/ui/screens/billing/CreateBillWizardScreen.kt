@@ -36,6 +36,7 @@ import com.example.data.local.entities.FarmerEntity
 import com.example.data.local.entities.ProductEntity
 import com.example.data.local.entities.UserEntity
 import com.example.domain.model.AppLanguage
+import com.example.domain.model.MembershipPaymentMode
 import com.example.domain.model.MembershipStatus
 import com.example.pdf.BillPdfGenerator
 import com.example.pdf.PdfPrintShareHelper
@@ -226,7 +227,7 @@ fun CreateBillWizardScreen(
                     BillWizardStep.MEMBERSHIP -> MembershipStep(
                         draft = state.draft,
                         feeInr = viewModel.membershipFeeInr,
-                        onSetEnroll = viewModel::setMembershipEnrolled,
+                        onSetSelection = viewModel::setMembershipSelection,
                         onBack = { viewModel.navigateStep(BillWizardStep.ITEMS_LIST) },
                         onContinue = { viewModel.navigateStep(BillWizardStep.SUMMARY) }
                     )
@@ -1162,13 +1163,17 @@ private fun ItemsListStep(
 private fun MembershipStep(
     draft: com.example.domain.model.BillDraft,
     feeInr: Double,
-    onSetEnroll: (Boolean) -> Unit,
+    onSetSelection: (Boolean, MembershipPaymentMode) -> Unit,
     onBack: () -> Unit,
     onContinue: () -> Unit
 ) {
     val strings = LocalAppStrings.current
     val isHindi = strings.language == AppLanguage.HINDI
     val farmer = draft.selectedFarmer
+    val canDeduct = draft.procurementAmountInr >= feeInr
+    val sharesDescEn = if (feeInr == 1100.0) "110 shares × ₹10/share = ₹1,100" else formatCurrencyWhole(feeInr)
+    val sharesDescHi = if (feeInr == 1100.0) "110 शेयर × ₹10/शेयर = ₹1,100" else formatCurrencyWhole(feeInr)
+
     Surface(
         color = BhoomgaadiLightGreen,
         shape = RoundedCornerShape(10.dp),
@@ -1191,48 +1196,99 @@ private fun MembershipStep(
         }
     }
 
-    val sharesDescEn = if (feeInr == 1100.0) "110 shares × ₹10/share = ₹1,100" else formatCurrencyWhole(feeInr)
-    val sharesDescHi = if (feeInr == 1100.0) "110 शेयर × ₹10/शेयर = ₹1,100" else formatCurrencyWhole(feeInr)
-
     SectionCard(title = strings.enrollMembership) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .clickable { onSetEnroll(true) }
-                .padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            RadioButton(
-                selected = draft.membershipEnrolled,
-                onClick = { onSetEnroll(true) },
-                modifier = Modifier.testTag("bill_membership_yes")
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                if (isHindi) "हाँ, उपज राशि से काटें ($sharesDescHi)" else "Yes, deduct from produce ($sharesDescEn)",
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold
-            )
+        if (!canDeduct) {
+            Surface(
+                color = ProcurementLightOrange,
+                border = BorderStroke(1.dp, ProcurementOrange.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Filled.Info, contentDescription = null, tint = ProcurementOrange)
+                    Text(
+                        text = if (isHindi) {
+                            "उपज की राशि ${formatCurrencyWhole(feeInr)} से कम है। किसान को सदस्यता शुल्क नकद (Cash) देना होगा।"
+                        } else {
+                            "Produce value is less than ${formatCurrencyWhole(feeInr)}. The farmer must pay the membership fee in Cash."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ProcurementOrange,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
         }
+
+        // Option 1: Deduct from Produce (enabled only when produce >= fee)
+        val deductSelected = draft.membershipPaymentMode == MembershipPaymentMode.DEDUCT_FROM_PRODUCE && canDeduct
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
-                .clickable { onSetEnroll(false) }
+                .clickable(enabled = canDeduct) { onSetSelection(true, MembershipPaymentMode.DEDUCT_FROM_PRODUCE) }
                 .padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             RadioButton(
-                selected = !draft.membershipEnrolled,
-                onClick = { onSetEnroll(false) },
-                modifier = Modifier.testTag("bill_membership_no")
+                selected = deductSelected,
+                enabled = canDeduct,
+                onClick = { onSetSelection(true, MembershipPaymentMode.DEDUCT_FROM_PRODUCE) },
+                modifier = Modifier.testTag("bill_membership_deduct")
             )
             Spacer(Modifier.width(6.dp))
-            Text(
-                if (isHindi) "नहीं, अभी सदस्यता नहीं / नकद भुगतान (₹ 0)" else "No deduction / Paid in Cash (₹ 0)",
-                style = MaterialTheme.typography.bodyLarge
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    if (isHindi) "उपज राशि से काटें ($sharesDescHi)" else "Deduct from Produce ($sharesDescEn)",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (canDeduct) TextPrimary else TextSecondary
+                )
+                if (!canDeduct) {
+                    Text(
+                        if (isHindi) "उपलब्ध नहीं — उपज राशि ${formatCurrencyWhole(feeInr)} से कम है"
+                        else "Unavailable — produce value is below ${formatCurrencyWhole(feeInr)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ProcurementOrange
+                    )
+                }
+            }
+        }
+
+        // Option 2: Pay in Cash (always available)
+        val cashSelected = draft.membershipPaymentMode == MembershipPaymentMode.CASH || !canDeduct
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { onSetSelection(true, MembershipPaymentMode.CASH) }
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RadioButton(
+                selected = cashSelected,
+                onClick = { onSetSelection(true, MembershipPaymentMode.CASH) },
+                modifier = Modifier.testTag("bill_membership_cash")
             )
+            Spacer(Modifier.width(6.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    if (isHindi) "नकद भुगतान / Cash ($sharesDescHi)" else "Pay in Cash ($sharesDescEn)",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    if (isHindi) "बिल से कोई कटौती नहीं होगी; अलग से नकद प्राप्त करें"
+                    else "No bill deduction; collect ${formatCurrencyWhole(feeInr)} separately in cash",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
         }
 
         Spacer(Modifier.height(10.dp))
@@ -1246,9 +1302,9 @@ private fun MembershipStep(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     if (isHindi) {
-                        "हाँ चुनने पर सदस्यता शुल्क ($sharesDescHi) किसान की उपज राशि से घटाया जाएगा और प्रिंटेड बिल में 'Member without registration' दिखेगा।"
+                        "नकद या उपज कटौती दोनों स्थितियों में प्रिंटेड बिल में 'Member without registration' दिखेगा।"
                     } else {
-                        "Selecting Yes deducts the membership share capital ($sharesDescEn) from the produce amount. The printed bill will show 'Member without registration'."
+                        "In both options (Cash or Deduct from Produce), the printed bill will show 'Member without registration'."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = SecondaryBlue
@@ -1258,19 +1314,26 @@ private fun MembershipStep(
 
         Spacer(Modifier.height(12.dp))
         Surface(
-            color = if (draft.hasInsufficientProduceForMembership) DangerLightRed else BhoomgaadiLightGreen,
-            border = if (draft.hasInsufficientProduceForMembership) BorderStroke(1.dp, DangerRed) else null,
+            color = BhoomgaadiLightGreen,
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 InfoRow(strings.procurementAmount, formatCurrency(draft.procurementAmountInr), boldValue = true, monoValue = true)
-                InfoRow(
-                    if (isHindi) "घटाएँ: सदस्यता शेयर शुल्क" else "Less: Membership Share Fee",
-                    if (draft.appliedMembershipAmount > 0.0) "- ${formatCurrency(draft.appliedMembershipAmount)}" else "₹ 0.00",
-                    boldValue = true,
-                    monoValue = true
-                )
+                if (cashSelected) {
+                    InfoRow(
+                        if (isHindi) "सदस्यता शुल्क (नकद भुगतान)" else "Membership Fee (Paid in Cash)",
+                        "${formatCurrencyWhole(feeInr)} (${if (isHindi) "बिल से नहीं कटेगा" else "Cash"})",
+                        boldValue = true
+                    )
+                } else {
+                    InfoRow(
+                        if (isHindi) "घटाएँ: सदस्यता शेयर शुल्क" else "Less: Membership Share Fee",
+                        "- ${formatCurrency(draft.appliedMembershipAmount)}",
+                        boldValue = true,
+                        monoValue = true
+                    )
+                }
                 HorizontalDivider(color = BorderGray)
                 InfoRow(
                     strings.totalPayable,
@@ -1278,19 +1341,6 @@ private fun MembershipStep(
                     boldValue = true,
                     monoValue = true
                 )
-                if (draft.hasInsufficientProduceForMembership) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = if (isHindi) {
-                            "उपज की राशि सदस्यता शुल्क (${formatCurrencyWhole(draft.appliedMembershipAmount)}) से कम है। कृपया 'नहीं' चुनें या अधिक उपज जोड़ें।"
-                        } else {
-                            "Produce value is less than the ${formatCurrencyWhole(draft.appliedMembershipAmount)} share capital deduction. Select 'No' or add more produce."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = DangerRed,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
             }
         }
     }
@@ -1343,7 +1393,11 @@ private fun BillSummaryStep(
                 strings.shgNameLabel to farmer?.shgName.orEmpty().ifBlank { "-" },
                 "${strings.village} / ${strings.block}" to "${farmer?.village.orEmpty()}, ${farmer?.block.orEmpty()}",
                 strings.membershipStatusLabel to if (draft.membershipEnrolled) {
-                    "Member without registration (${formatCurrencyWhole(draft.appliedMembershipAmount)})"
+                    if (draft.isMembershipCashMode) {
+                        "Member without registration (Cash: ${formatCurrencyWhole(draft.membershipFeeInr)})"
+                    } else {
+                        "Member without registration (${formatCurrencyWhole(draft.appliedMembershipAmount)} deducted)"
+                    }
                 } else {
                     farmer?.membershipStatus?.labelFor(strings.language).orEmpty()
                 },
@@ -1383,13 +1437,22 @@ private fun BillSummaryStep(
         InfoRow(strings.totalBags, draft.totalBags.toString(), boldValue = true)
         InfoRow(strings.totalWeightKg, formatQty(draft.totalQuantityKg), boldValue = true, monoValue = true)
         InfoRow(strings.procurementAmount, formatCurrency(draft.procurementAmountInr), boldValue = true, monoValue = true)
-        if (draft.appliedMembershipAmount > 0.0) {
-            val dedLabel = if (draft.appliedMembershipAmount == 1100.0) {
-                "Less: ${strings.membershipFeeLabel} (110 × ₹10)"
-            } else {
-                "Less: ${strings.membershipFeeLabel}"
+        when {
+            draft.isMembershipCashMode -> {
+                InfoRow(
+                    if (isHindi) "सदस्यता शुल्क (नकद भुगतान)" else "Membership Fee (Paid in Cash)",
+                    "${formatCurrencyWhole(draft.membershipFeeInr)} (Cash)",
+                    boldValue = true
+                )
             }
-            InfoRow(dedLabel, "- ${formatCurrency(draft.appliedMembershipAmount)}", boldValue = true, monoValue = true)
+            draft.appliedMembershipAmount > 0.0 -> {
+                val dedLabel = if (draft.appliedMembershipAmount == 1100.0) {
+                    "Less: ${strings.membershipFeeLabel} (110 × ₹10)"
+                } else {
+                    "Less: ${strings.membershipFeeLabel}"
+                }
+                InfoRow(dedLabel, "- ${formatCurrency(draft.appliedMembershipAmount)}", boldValue = true, monoValue = true)
+            }
         }
 
         Spacer(Modifier.height(8.dp))

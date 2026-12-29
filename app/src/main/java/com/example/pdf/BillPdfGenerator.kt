@@ -324,10 +324,15 @@ object BillPdfGenerator {
 
         canvas.drawText("SHG Name", col1X, y, labelPaint)
         canvas.drawText(": ${h.farmerShgNameSnapshot.ifBlank { "-" }.take(28)}", col1ValX, y, bodyPaint)
-        if (h.membershipEnrolled && h.membershipAmountInr > 0.0) {
-            val sharesLabel = if (h.membershipAmountInr == 1100.0) "110 shares x Rs.10" else "Deducted from produce"
+        if (h.membershipEnrolled) {
+            val isCashMode = h.membershipPaymentMode.equals("CASH", ignoreCase = true) || h.membershipAmountInr <= 0.0
+            val shareInfo = when {
+                isCashMode -> "Paid in Cash (not deducted)"
+                h.membershipAmountInr == 1100.0 -> "Rs. 1100 (110 shares x Rs.10)"
+                else -> "Rs. ${String.format(Locale.US, "%.0f", h.membershipAmountInr)} (Deducted)"
+            }
             canvas.drawText("Share Capital", col2X, y, labelPaint)
-            canvas.drawText(": Rs. ${String.format(Locale.US, "%.0f", h.membershipAmountInr)} ($sharesLabel)", col2ValX, y, bodyPaint)
+            canvas.drawText(": $shareInfo", col2ValX, y, bodyPaint)
         }
         y += 14f
 
@@ -414,6 +419,9 @@ object BillPdfGenerator {
             }
             canvas.drawText(dedLabel, totLabelX, y, bodyPaint)
             canvas.drawText("- Rs. ${String.format(Locale.US, "%.2f", h.membershipAmountInr)}", cAmt, y, dedPaint); y += 16f
+        } else if (h.membershipEnrolled && h.membershipPaymentMode.equals("CASH", ignoreCase = true)) {
+            canvas.drawText("Membership Fee (Paid in Cash) :", totLabelX, y, bodyPaint)
+            canvas.drawText("Cash", cAmt, y, rightBold); y += 16f
         }
 
         canvas.drawRect(totLabelX - 8f, y - 4f, rightEdge, y + 20f, lightTint)

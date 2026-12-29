@@ -286,6 +286,8 @@ fun ReceiptPreviewScreen(
                         ReceiptMetaLine(
                             strings.membershipStatusLabel,
                             when {
+                                h.membershipEnrolled && h.membershipPaymentMode.equals("CASH", ignoreCase = true) ->
+                                    "Member without registration (Paid in Cash)"
                                 h.membershipEnrolled -> "Member without registration"
                                 h.farmerMemberCodeSnapshot.isNotBlank() -> "${h.farmerMembershipSnapshot.labelFor(strings.language)} (${h.farmerMemberCodeSnapshot})"
                                 else -> h.farmerMembershipSnapshot.labelFor(strings.language)
@@ -346,6 +348,13 @@ fun ReceiptPreviewScreen(
                                     "$feeTitle : - ${formatCurrency(h.membershipAmountInr)}",
                                     fontSize = 12.sp,
                                     color = DangerRed,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            } else if (h.membershipEnrolled && h.membershipPaymentMode.equals("CASH", ignoreCase = true)) {
+                                Text(
+                                    "${strings.membershipFeeLabel} : Paid in Cash",
+                                    fontSize = 12.sp,
+                                    color = BhoomgaadiDarkGreen,
                                     fontWeight = FontWeight.Medium
                                 )
                             }

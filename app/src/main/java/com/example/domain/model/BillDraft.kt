@@ -28,6 +28,7 @@ data class BillDraft(
     val selectedGodown: GodownEntity? = null,
     val lines: List<BillDraftLineItem> = emptyList(),
     val membershipEnrolled: Boolean = false,
+    val membershipPaymentMode: MembershipPaymentMode = MembershipPaymentMode.DEDUCT_FROM_PRODUCE,
     val membershipFeeInr: Double = 0.0,
     val remarks: String = "",
     val editReason: String = ""
@@ -36,8 +37,17 @@ data class BillDraft(
     val totalBags: Int get() = lines.sumOf { it.bagCount }
     val totalQuantityKg: Double get() = lines.sumOf { it.netQuantityKg }
     val procurementAmountInr: Double get() = lines.sumOf { it.lineAmount }
-    val appliedMembershipAmount: Double get() = if (membershipEnrolled) membershipFeeInr else 0.0
+    val canDeductMembershipFromProduce: Boolean
+        get() = procurementAmountInr >= membershipFeeInr
+    val isMembershipCashMode: Boolean
+        get() = membershipEnrolled && membershipPaymentMode == MembershipPaymentMode.CASH
+    val appliedMembershipAmount: Double
+        get() = if (membershipEnrolled && membershipPaymentMode == MembershipPaymentMode.DEDUCT_FROM_PRODUCE) {
+            membershipFeeInr
+        } else 0.0
     val hasInsufficientProduceForMembership: Boolean
-        get() = membershipEnrolled && procurementAmountInr < appliedMembershipAmount
+        get() = membershipEnrolled &&
+            membershipPaymentMode == MembershipPaymentMode.DEDUCT_FROM_PRODUCE &&
+            procurementAmountInr < membershipFeeInr
     val grandTotalAmount: Double get() = (procurementAmountInr - appliedMembershipAmount).coerceAtLeast(0.0)
 }
