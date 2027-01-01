@@ -290,7 +290,14 @@ fun BillDetailScreen(
                             color = BhoomgaadiDarkGreen,
                             testTag = "bill_detail_print_btn",
                             modifier = Modifier.fillMaxWidth(),
-                            onClick = { ensurePdf { PdfPrintShareHelper.printPdf(context, it, h.billNumber) } }
+                            onClick = {
+                                viewModel.regeneratePdf(h.billUuid) { res ->
+                                    res.fold(
+                                        onSuccess = { path -> PdfPrintShareHelper.printPdf(context, File(path), h.billNumber) },
+                                        onFailure = { ensurePdf { PdfPrintShareHelper.printPdf(context, it, h.billNumber) } }
+                                    )
+                                }
+                            }
                         )
                         FieldActionButton(
                             text = strings.sharePdf,
@@ -299,7 +306,20 @@ fun BillDetailScreen(
                             contentColor = SecondaryBlue,
                             testTag = "bill_detail_share_btn",
                             modifier = Modifier.fillMaxWidth(),
-                            onClick = { ensurePdf { PdfPrintShareHelper.shareFile(context, it, "application/pdf", "${strings.sharePdf}: ${h.billNumber}.pdf") } }
+                            onClick = {
+                                viewModel.regeneratePdf(h.billUuid) { res ->
+                                    res.fold(
+                                        onSuccess = { path ->
+                                            PdfPrintShareHelper.shareFile(context, File(path), "application/pdf", "${strings.sharePdf}: ${h.billNumber}.pdf")
+                                        },
+                                        onFailure = {
+                                            ensurePdf {
+                                                PdfPrintShareHelper.shareFile(context, it, "application/pdf", "${strings.sharePdf}: ${h.billNumber}.pdf")
+                                            }
+                                        }
+                                    )
+                                }
+                            }
                         )
                         FieldActionButton(
                             text = strings.saveToDrive,

@@ -5,6 +5,9 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -23,8 +26,8 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.ceil
 import kotlin.math.floor
-import kotlin.math.max
 
 object BhoomgaadiCompanyInfo {
     const val FULL_NAME_HI = "भूम्गादी जैविक कृषक उत्पादक कंपनी मर्यादित"
@@ -42,9 +45,13 @@ data class GeneratedPdfResult(
 )
 
 object BillPdfGenerator {
-    private const val PAGE_WIDTH = 595   // A4 at 72 dpi
-    private const val PAGE_HEIGHT = 842
-    private const val MARGIN = 36f
+    // 3-inch (80mm roll / 72mm printable width) at 72 dpi: 72mm * 72 / 25.4 ≈ 204pt
+    const val THERMAL_WIDTH_MM = 72
+    const val THERMAL_PAGE_WIDTH_PT = 204
+    private const val MARGIN_H = 8f
+    private const val CONTENT_WIDTH = THERMAL_PAGE_WIDTH_PT - (MARGIN_H * 2f) // 188pt
+    private const val TOP_PADDING = 10f
+    private const val BOTTOM_FEED_PADDING = 22f // Extra feed room for thermal tear bar / cutter
     const val PUBLIC_FOLDER_DISPLAY = "Documents/Bhoomgaadi/Bills"
 
     fun generateAndSaveBillPdf(context: Context, bill: BillWithItems): GeneratedPdfResult {
@@ -55,10 +62,15 @@ object BillPdfGenerator {
         val internalDir = File(context.filesDir, "bills_pdf").apply { mkdirs() }
         val internalFile = File(internalDir, fileName)
 
+        // Two-pass layout: measure exact receipt height first so 72mm thermal roll has zero wasted paper or clipping
+        val measuredHeight = drawThermalReceipt(context = context, canvas = null, bill = bill)
+        val pageHeight = ceil(measuredHeight).toInt().coerceAtLeast(240)
+
         val document = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
+        val pageInfo = PdfDocument.PageInfo.Builder(THERMAL_PAGE_WIDTH_PT, pageHeight, 1).create()
         val page = document.startPage(pageInfo)
-        drawPhysicalVoucher(context, page.canvas, bill)
+        page.canvas.drawColor(Color.WHITE)
+        drawThermalReceipt(context = context, canvas = page.canvas, bill = bill)
         document.finishPage(page)
 
         FileOutputStream(internalFile).use { fos ->
@@ -117,180 +129,267 @@ object BillPdfGenerator {
         }
     }
 
-    private fun drawPhysicalVoucher(context: Context, canvas: Canvas, bill: BillWithItems) {
+    /**
+     * Draws (or measures when [canvas] is null) a crisp pure black-on-white 72mm thermal receipt.
+     * Returns the total required receipt height in points.
+     */
+    private fun drawThermalReceipt(
+        context: Context,
+        canvas: Canvas?,
+        bill: BillWithItems
+    ): Float {
         val h = bill.header
-        val rightEdge = PAGE_WIDTH - MARGIN
-        var y = MARGIN
+        val leftX = MARGIN_H
+        val rightX = THERMAL_PAGE_WIDTH_PT - MARGIN_H
+        val centerX = THERMAL_PAGE_WIDTH_PT / 2f
+        val contentWInt = CONTENT_WIDTH.toInt()
+        var y = TOP_PADDING
 
-        val brandFill = Paint().apply {
-            color = Color.parseColor("#0B6B4F")
-            style = Paint.Style.FILL
-        }
-        val lightTint = Paint().apply {
-            color = Color.parseColor("#EDF7F3")
-            style = Paint.Style.FILL
-        }
-        val borderPaint = Paint().apply {
-            color = Color.parseColor("#37474F")
+        // Monochrome thermal-optimized paints (pure black only — no light grays that fade on thermal heads)
+        val solidLine = Paint().apply {
+            color = Color.BLACK
             style = Paint.Style.STROKE
-            strokeWidth = 1f
+            strokeWidth = 0.9f
         }
-        val softBorderPaint = Paint().apply {
-            color = Color.parseColor("#CFD8DC")
+        val thickLine = Paint().apply {
+            color = Color.BLACK
             style = Paint.Style.STROKE
-            strokeWidth = 0.8f
+            strokeWidth = 1.4f
         }
-        val headerTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0B6B4F")
-            textSize = 18f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
+        val dashedLine = Paint().apply {
+            color = Color.BLACK
+            style = Paint.Style.STROKE
+            strokeWidth = 0.6f
+            pathEffect = DashPathEffect(floatArrayOf(3f, 2f), 0f)
         }
-        val headerSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#1A1C1A")
-            textSize = 12f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-        }
-        val copyTagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#455A64")
-            textSize = 9.5f
-            textAlign = Paint.Align.RIGHT
-        }
-        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#455A64")
-            textSize = 9.5f
-        }
-        val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#1A1C1A")
-            textSize = 10f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#1A1C1A")
-            textSize = 9.5f
-        }
-        val rightBody = Paint(bodyPaint).apply { textAlign = Paint.Align.RIGHT }
-        val rightBold = Paint(valuePaint).apply { textAlign = Paint.Align.RIGHT }
-
-        // Outer receipt frame matching Layout 2/3 physical bill
-        canvas.drawRect(MARGIN - 8f, MARGIN - 8f, rightEdge + 8f, PAGE_HEIGHT - MARGIN + 8f, borderPaint)
-
-        // Top copy label + official Bhoomgaadi logo + Hindi company details
-        val copyLabel = if (h.revisionNumber > 0) "Farmer Copy (Rev ${h.revisionNumber})" else "Farmer Copy"
-        canvas.drawText(copyLabel, rightEdge - 4f, y + 8f, copyTagPaint)
-
-        val logoSize = 68f
-        val logoTop = y + 10f
-        val logoLeft = MARGIN + 2f
-        runCatching {
-            BitmapFactory.decodeResource(context.resources, R.drawable.bhoomgaadi_logo)
-        }.getOrNull()?.let { bmp ->
-            val dest = RectF(logoLeft, logoTop, logoLeft + logoSize, logoTop + logoSize)
-            val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            canvas.drawBitmap(bmp, null, dest, bmpPaint)
-            bmp.recycle()
+        val boxStroke = Paint().apply {
+            color = Color.BLACK
+            style = Paint.Style.STROKE
+            strokeWidth = 1.1f
         }
 
-        val textLeft = MARGIN + logoSize + 8f
-        val textWidth = (rightEdge - textLeft - 4f).toInt().coerceAtLeast(100)
-        var textY = y + 12f
+        fun makeTextPaint(
+            size: Float,
+            bold: Boolean = false,
+            italic: Boolean = false,
+            align: Paint.Align = Paint.Align.LEFT
+        ): TextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = size
+            val style = when {
+                bold && italic -> Typeface.BOLD_ITALIC
+                bold -> Typeface.BOLD
+                italic -> Typeface.ITALIC
+                else -> Typeface.NORMAL
+            }
+            typeface = Typeface.create(Typeface.DEFAULT, style)
+            textAlign = align
+        }
 
-        fun drawCenteredTextBlock(
+        fun drawWrapped(
             text: String,
-            textSizeSp: Float,
-            colorInt: Int,
-            bold: Boolean,
+            size: Float,
+            bold: Boolean = false,
+            italic: Boolean = false,
+            align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL,
+            x: Float = leftX,
+            width: Int = contentWInt,
             gapAfter: Float = 1.5f
         ) {
-            val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = colorInt
-                textSize = textSizeSp
-                typeface = Typeface.create(Typeface.DEFAULT, if (bold) Typeface.BOLD else Typeface.NORMAL)
-            }
-            val layout = StaticLayout.Builder.obtain(text, 0, text.length, tp, textWidth)
-                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            val tp = makeTextPaint(size = size, bold = bold, italic = italic, align = Paint.Align.LEFT)
+            val layout = StaticLayout.Builder.obtain(text, 0, text.length, tp, width.coerceAtLeast(24))
+                .setAlignment(align)
                 .setLineSpacing(0f, 1.08f)
                 .setIncludePad(false)
                 .build()
-            canvas.save()
-            canvas.translate(textLeft, textY)
-            layout.draw(canvas)
-            canvas.restore()
-            textY += layout.height + gapAfter
+            if (canvas != null) {
+                canvas.save()
+                canvas.translate(x, y)
+                layout.draw(canvas)
+                canvas.restore()
+            }
+            y += layout.height + gapAfter
         }
 
-        drawCenteredTextBlock(
+        fun drawLeftRight(
+            leftText: String,
+            rightText: String,
+            size: Float,
+            leftBold: Boolean = false,
+            rightBold: Boolean = true,
+            gapAfter: Float = 2f
+        ) {
+            val rightPaint = makeTextPaint(size = size, bold = rightBold, align = Paint.Align.RIGHT)
+            val rightWidth = rightPaint.measureText(rightText)
+            val leftWidth = (CONTENT_WIDTH - rightWidth - 6f).toInt().coerceAtLeast(48)
+            val leftTp = makeTextPaint(size = size, bold = leftBold, align = Paint.Align.LEFT)
+            val leftLayout = StaticLayout.Builder.obtain(leftText, 0, leftText.length, leftTp, leftWidth)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setLineSpacing(0f, 1.06f)
+                .setIncludePad(false)
+                .build()
+            if (canvas != null) {
+                val baseline = y - leftTp.fontMetrics.ascent
+                canvas.drawText(rightText, rightX, baseline, rightPaint)
+                canvas.save()
+                canvas.translate(leftX, y)
+                leftLayout.draw(canvas)
+                canvas.restore()
+            }
+            val rightLineH = (-rightPaint.fontMetrics.ascent + rightPaint.fontMetrics.descent)
+            y += maxOf(leftLayout.height.toFloat(), rightLineH) + gapAfter
+        }
+
+        fun drawMeta(label: String, value: String, valueBold: Boolean = false) {
+            val labelW = 60f
+            val valX = leftX + labelW
+            val valW = (CONTENT_WIDTH - labelW).toInt().coerceAtLeast(40)
+            val labelTp = makeTextPaint(size = 6.7f, bold = false)
+            val valTp = makeTextPaint(size = 6.9f, bold = valueBold)
+            val valText = ": $value"
+            val layout = StaticLayout.Builder.obtain(valText, 0, valText.length, valTp, valW)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setLineSpacing(0f, 1.05f)
+                .setIncludePad(false)
+                .build()
+            if (canvas != null) {
+                canvas.drawText(label, leftX, y - valTp.fontMetrics.ascent, labelTp)
+                canvas.save()
+                canvas.translate(valX, y)
+                layout.draw(canvas)
+                canvas.restore()
+            }
+            y += layout.height + 1.8f
+        }
+
+        fun drawRule(paint: Paint, gapBefore: Float = 3f, gapAfter: Float = 3.5f) {
+            y += gapBefore
+            canvas?.drawLine(leftX, y, rightX, y, paint)
+            y += gapAfter
+        }
+
+        // ---- Copy label ----
+        val copyLabel = if (h.revisionNumber > 0) "Farmer Copy (Rev ${h.revisionNumber})" else "Farmer Copy"
+        drawWrapped(
+            text = copyLabel,
+            size = 6.3f,
+            align = Layout.Alignment.ALIGN_OPPOSITE,
+            gapAfter = 2f
+        )
+
+        // ---- Centered monochrome-optimized Logo ----
+        val logoSize = 46f
+        val logoLeft = centerX - (logoSize / 2f)
+        if (canvas != null) {
+            runCatching {
+                BitmapFactory.decodeResource(context.resources, R.drawable.bhoomgaadi_logo)
+            }.getOrNull()?.let { bmp ->
+                val dest = RectF(logoLeft, y, logoLeft + logoSize, y + logoSize)
+                // Desaturate and slightly boost contrast for crisp B&W thermal printing
+                val cm = ColorMatrix().apply {
+                    setSaturation(0f)
+                    val contrast = 1.25f
+                    val translate = (-0.5f * contrast + 0.5f) * 255f
+                    postConcat(
+                        ColorMatrix(
+                            floatArrayOf(
+                                contrast, 0f, 0f, 0f, translate,
+                                0f, contrast, 0f, 0f, translate,
+                                0f, 0f, contrast, 0f, translate,
+                                0f, 0f, 0f, 1f, 0f
+                            )
+                        )
+                    )
+                }
+                val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                    colorFilter = ColorMatrixColorFilter(cm)
+                }
+                canvas.drawBitmap(bmp, null, dest, bmpPaint)
+                bmp.recycle()
+            }
+        }
+        y += logoSize + 4f
+
+        // ---- Official Bhoomgaadi Hindi Company Header ----
+        drawWrapped(
             text = BhoomgaadiCompanyInfo.FULL_NAME_HI,
-            textSizeSp = 12.5f,
-            colorInt = Color.parseColor("#0B6B4F"),
+            size = 9.2f,
             bold = true,
+            align = Layout.Alignment.ALIGN_CENTER,
+            gapAfter = 2f
+        )
+        drawWrapped(
+            text = "CIN: ${BhoomgaadiCompanyInfo.CIN}",
+            size = 6.4f,
+            bold = true,
+            align = Layout.Alignment.ALIGN_CENTER,
+            gapAfter = 1f
+        )
+        drawWrapped(
+            text = "GST: ${BhoomgaadiCompanyInfo.GST}",
+            size = 6.4f,
+            bold = true,
+            align = Layout.Alignment.ALIGN_CENTER,
+            gapAfter = 1.5f
+        )
+        drawWrapped(
+            text = BhoomgaadiCompanyInfo.REGD_OFFICE_HI,
+            size = 6.0f,
+            align = Layout.Alignment.ALIGN_CENTER,
+            gapAfter = 1.2f
+        )
+        drawWrapped(
+            text = BhoomgaadiCompanyInfo.CURRENT_ADDRESS_HI,
+            size = 6.0f,
+            align = Layout.Alignment.ALIGN_CENTER,
+            gapAfter = 1.2f
+        )
+        drawWrapped(
+            text = BhoomgaadiCompanyInfo.CONTACT_HI,
+            size = 6.6f,
+            bold = true,
+            align = Layout.Alignment.ALIGN_CENTER,
             gapAfter = 2.5f
         )
-        drawCenteredTextBlock(
-            text = BhoomgaadiCompanyInfo.CIN_GST_LINE,
-            textSizeSp = 8.2f,
-            colorInt = Color.parseColor("#1A1C1A"),
+
+        drawRule(thickLine, gapBefore = 1.5f, gapAfter = 3f)
+        drawWrapped(
+            text = "किसान खरीद रसीद\nFARMER PROCUREMENT RECEIPT",
+            size = 7.4f,
             bold = true,
-            gapAfter = 2f
-        )
-        drawCenteredTextBlock(
-            text = BhoomgaadiCompanyInfo.REGD_OFFICE_HI,
-            textSizeSp = 7.4f,
-            colorInt = Color.parseColor("#37474F"),
-            bold = false,
+            align = Layout.Alignment.ALIGN_CENTER,
             gapAfter = 1.5f
         )
-        drawCenteredTextBlock(
-            text = BhoomgaadiCompanyInfo.CURRENT_ADDRESS_HI,
-            textSizeSp = 7.4f,
-            colorInt = Color.parseColor("#37474F"),
-            bold = false,
-            gapAfter = 1.5f
-        )
-        drawCenteredTextBlock(
-            text = BhoomgaadiCompanyInfo.CONTACT_HI,
-            textSizeSp = 8.0f,
-            colorInt = Color.parseColor("#0B6B4F"),
-            bold = true,
-            gapAfter = 3f
-        )
-        drawCenteredTextBlock(
-            text = "किसान खरीद रसीद  /  FARMER PROCUREMENT RECEIPT",
-            textSizeSp = 9.0f,
-            colorInt = Color.parseColor("#1A1C1A"),
-            bold = true,
-            gapAfter = 2f
-        )
+        drawRule(thickLine, gapBefore = 1.5f, gapAfter = 4f)
 
-        y = max(logoTop + logoSize, textY) + 6f
-        canvas.drawLine(MARGIN, y, rightEdge, y, borderPaint)
-        y += 16f
+        // ---- Cancelled Banner (high-contrast for thermal) ----
+        if (h.billStatus == BillStatus.CANCELLED) {
+            val boxTop = y
+            y += 4f
+            drawWrapped(
+                text = "*** CANCELLED / VOID ***\nReason: ${h.cancellationReason?.label ?: "Unspecified"}" +
+                    if (h.cancellationNotes.isNotBlank()) "\n${h.cancellationNotes}" else "",
+                size = 7.0f,
+                bold = true,
+                align = Layout.Alignment.ALIGN_CENTER,
+                x = leftX + 4f,
+                width = contentWInt - 8,
+                gapAfter = 3f
+            )
+            canvas?.drawRect(leftX, boxTop, rightX, y + 1f, boxStroke)
+            y += 5f
+        }
 
-        // Bill No & Date row
-        val dateStr = SimpleDateFormat("dd-MM-yyyy", Locale.US).format(Date(h.billDateMillis))
-        val timeStr = SimpleDateFormat("hh:mm a", Locale.US).format(Date(h.billDateMillis))
-        canvas.drawText("Bill No.: ${h.billNumber}", MARGIN, y, valuePaint)
-        canvas.drawText("Date: $dateStr ($timeStr)", rightEdge, y, rightBold)
-        y += 18f
+        // ---- Bill No & Date ----
+        val dateStr = SimpleDateFormat("dd-MM-yyyy hh:mm a", Locale.US).format(Date(h.billDateMillis))
+        drawMeta("Bill No.", h.billNumber, valueBold = true)
+        drawMeta("Date", dateStr, valueBold = false)
 
-        // Farmer & Godown metadata block
-        val col1X = MARGIN
-        val col1ValX = MARGIN + 98f
-        val col2X = PAGE_WIDTH / 2f + 10f
-        val col2ValX = col2X + 94f
+        drawRule(dashedLine, gapBefore = 2.5f, gapAfter = 3.5f)
 
-        canvas.drawText("Farmer Name", col1X, y, labelPaint)
-        canvas.drawText(": ${h.farmerNameSnapshot.take(26)}", col1ValX, y, valuePaint)
-        canvas.drawText("Location", col2X, y, labelPaint)
-        canvas.drawText(": ${h.locationNameSnapshot.take(24)}", col2ValX, y, bodyPaint)
-        y += 14f
-
-        canvas.drawText("Father / Husband", col1X, y, labelPaint)
-        canvas.drawText(": ${h.farmerFatherOrHusbandSnapshot.ifBlank { "-" }.take(26)}", col1ValX, y, valuePaint)
-        canvas.drawText("Temp. Godown", col2X, y, labelPaint)
-        canvas.drawText(": ${h.godownNameSnapshot.take(24)}", col2ValX, y, bodyPaint)
-        y += 14f
+        // ---- Farmer & Procurement Details (Aadhaar & Bank masked) ----
+        drawMeta("Farmer", h.farmerNameSnapshot, valueBold = true)
+        drawMeta("F/H Name", h.farmerFatherOrHusbandSnapshot.ifBlank { "-" }, valueBold = false)
 
         val aadhaarDigits = h.farmerAadhaarSnapshot.filter { it.isDigit() }
         val formattedAadhaar = if (h.farmerAadhaarSnapshot.isBlank() ||
@@ -301,229 +400,212 @@ object BillPdfGenerator {
         } else {
             "XXXX XXXX ${aadhaarDigits.takeLast(4)}"
         }
-        canvas.drawText("Aadhaar No.", col1X, y, labelPaint)
-        canvas.drawText(": $formattedAadhaar", col1ValX, y, bodyPaint)
-        canvas.drawText("Permanent Godown", col2X, y, labelPaint)
-        canvas.drawText(": ___________________", col2ValX, y, bodyPaint)
-        y += 14f
+        drawMeta("Aadhaar", formattedAadhaar, valueBold = false)
 
-        canvas.drawText("Village / Block", col1X, y, labelPaint)
         val vilBlock = listOfNotNull(
             h.farmerVillageSnapshot.takeIf { it.isNotBlank() },
             h.farmerBlockSnapshot.takeIf { it.isNotBlank() }
         ).joinToString(", ").ifBlank { "-" }
-        canvas.drawText(": ${vilBlock.take(28)}", col1ValX, y, bodyPaint)
+        drawMeta("Vill/Block", vilBlock)
+        drawMeta("SHG Name", h.farmerShgNameSnapshot.ifBlank { "-" })
+
         val memText = when {
             h.membershipEnrolled -> "Member without registration"
             h.farmerMemberCodeSnapshot.isNotBlank() -> "${h.farmerMembershipSnapshot.label} (${h.farmerMemberCodeSnapshot})"
             else -> h.farmerMembershipSnapshot.label
         }
-        canvas.drawText("Membership", col2X, y, labelPaint)
-        canvas.drawText(": $memText", col2ValX, y, if (h.membershipEnrolled) valuePaint else bodyPaint)
-        y += 14f
+        drawMeta("Membership", memText, valueBold = h.membershipEnrolled)
 
-        canvas.drawText("SHG Name", col1X, y, labelPaint)
-        canvas.drawText(": ${h.farmerShgNameSnapshot.ifBlank { "-" }.take(28)}", col1ValX, y, bodyPaint)
         if (h.membershipEnrolled) {
             val isCashMode = h.membershipPaymentMode.equals("CASH", ignoreCase = true) || h.membershipAmountInr <= 0.0
             val shareInfo = when {
                 isCashMode -> "Paid in Cash (not deducted)"
-                h.membershipAmountInr == 1100.0 -> "Rs. 1100 (110 shares x Rs.10)"
-                else -> "Rs. ${String.format(Locale.US, "%.0f", h.membershipAmountInr)} (Deducted)"
+                h.membershipAmountInr == 1100.0 -> "Rs.1100 (110 shares x Rs.10)"
+                else -> "Rs.${String.format(Locale.US, "%.0f", h.membershipAmountInr)} (Deducted)"
             }
-            canvas.drawText("Share Capital", col2X, y, labelPaint)
-            canvas.drawText(": $shareInfo", col2ValX, y, bodyPaint)
+            drawMeta("Share Fee", shareInfo)
         }
-        y += 14f
 
         if (h.accountNumberSnapshot.isNotBlank()) {
             val trimmedAcc = h.accountNumberSnapshot.trim()
             val visibleAcc = trimmedAcc.takeLast(5)
             val maskedAcc = if (trimmedAcc.length <= 5) visibleAcc else "${"X".repeat(trimmedAcc.length - 5)}$visibleAcc"
-            canvas.drawText("Bank / A/C", col1X, y, labelPaint)
-            canvas.drawText(": ${h.bankNameSnapshot} | A/C: $maskedAcc | IFSC: ${h.ifscSnapshot}", col1ValX, y, bodyPaint)
-            y += 16f
-        } else {
-            y += 6f
+            val bankLine = listOfNotNull(
+                h.bankNameSnapshot.takeIf { it.isNotBlank() },
+                "A/C: $maskedAcc",
+                h.ifscSnapshot.takeIf { it.isNotBlank() }?.let { "IFSC: $it" }
+            ).joinToString(" | ")
+            drawMeta("Bank/A/C", bankLine)
         }
 
-        // Items Table Header (matches Layout 2: # | Product | Bags | Wt/Bag | Moisture | Total Wt | Rate | Amount)
-        val cNo = MARGIN + 6f
-        val cProd = MARGIN + 26f
-        val cBags = MARGIN + 230f
-        val cWtBag = MARGIN + 282f
-        val cMoist = MARGIN + 335f
-        val cTotalWt = MARGIN + 395f
-        val cRate = MARGIN + 448f
-        val cAmt = rightEdge - 6f
+        drawRule(dashedLine, gapBefore = 2.5f, gapAfter = 3.5f)
+        drawMeta("Location", h.locationNameSnapshot.ifBlank { "-" })
+        drawMeta("Temp Godown", h.godownNameSnapshot.ifBlank { "-" })
+        drawMeta("Perm Godown", "____________________")
 
-        canvas.drawRect(MARGIN, y, rightEdge, y + 24f, brandFill)
-        val thPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 9f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val thRight = Paint(thPaint).apply { textAlign = Paint.Align.RIGHT }
-        canvas.drawText("#", cNo, y + 16f, thPaint)
-        canvas.drawText("Product", cProd, y + 16f, thPaint)
-        canvas.drawText("Bags", cBags, y + 16f, thRight)
-        canvas.drawText("Wt/Bag", cWtBag, y + 16f, thRight)
-        canvas.drawText("Moisture", cMoist, y + 16f, thRight)
-        canvas.drawText("Total Wt", cTotalWt, y + 16f, thRight)
-        canvas.drawText("Rate", cRate, y + 16f, thRight)
-        canvas.drawText("Amount", cAmt, y + 16f, thRight)
-        y += 24f
+        // ---- Items Section (2-line thermal format — readable on 72mm!) ----
+        drawRule(solidLine, gapBefore = 3f, gapAfter = 2.5f)
+        drawLeftRight("ITEM  (Bags x Wt | Moist | Rate)", "AMOUNT (Rs.)", size = 6.3f, leftBold = true, rightBold = true, gapAfter = 2f)
+        drawRule(solidLine, gapBefore = 0.5f, gapAfter = 3f)
 
-        bill.items.sortedBy { it.lineOrder }.forEachIndexed { idx, item ->
-            val rowH = 24f
-            if (idx % 2 == 1) {
-                canvas.drawRect(MARGIN, y, rightEdge, y + rowH, lightTint)
-            }
-            canvas.drawRect(MARGIN, y, rightEdge, y + rowH, softBorderPaint)
-            canvas.drawText("${idx + 1}", cNo, y + 16f, bodyPaint)
-            canvas.drawText(item.stockItemNameSnapshot.take(30), cProd, y + 16f, valuePaint)
-            canvas.drawText("${item.bagCount}", cBags, y + 16f, rightBody)
+        val sortedItems = bill.items.sortedBy { it.lineOrder }
+        sortedItems.forEachIndexed { idx, item ->
             val wtBagDisplay = if (item.weightPerBagKg > 0.0) {
-                String.format(Locale.US, "%.1f", item.weightPerBagKg)
+                formatCompactQty(item.weightPerBagKg)
             } else if (item.bagCount > 0) {
-                String.format(Locale.US, "%.1f", item.netQuantityKg / item.bagCount)
+                formatCompactQty(item.netQuantityKg / item.bagCount)
             } else "-"
-            canvas.drawText(wtBagDisplay, cWtBag, y + 16f, rightBody)
-            canvas.drawText(if (item.moisturePercent.isNotBlank()) "${item.moisturePercent}%" else "-", cMoist, y + 16f, rightBody)
-            canvas.drawText(String.format(Locale.US, "%.2f", item.netQuantityKg), cTotalWt, y + 16f, rightBold)
-            canvas.drawText(String.format(Locale.US, "%.2f", item.ratePerKg), cRate, y + 16f, rightBody)
-            canvas.drawText(String.format(Locale.US, "%.2f", item.lineAmountInr), cAmt, y + 16f, rightBold)
-            y += rowH
+            val moist = if (item.moisturePercent.isNotBlank()) "${item.moisturePercent}%" else "-"
+
+            drawLeftRight(
+                leftText = "${idx + 1}. ${item.stockItemNameSnapshot}",
+                rightText = String.format(Locale.US, "%.2f", item.lineAmountInr),
+                size = 7.3f,
+                leftBold = true,
+                rightBold = true,
+                gapAfter = 0.8f
+            )
+            drawWrapped(
+                text = "   ${item.bagCount} bags x ${wtBagDisplay}kg = ${String.format(Locale.US, "%.2f", item.netQuantityKg)}kg | M:$moist @ Rs.${formatCompactQty(item.ratePerKg)}",
+                size = 6.2f,
+                gapAfter = 2.2f
+            )
+            if (idx < sortedItems.lastIndex) {
+                drawRule(dashedLine, gapBefore = 0.5f, gapAfter = 2.2f)
+            }
         }
 
-        y += 14f
-        // Right-aligned totals block matching physical voucher
-        val totLabelX = rightEdge - 255f
+        // ---- Totals Block ----
+        drawRule(solidLine, gapBefore = 2.5f, gapAfter = 3.5f)
         val procAmt = if (h.procurementAmountInr > 0.0) h.procurementAmountInr else (h.totalAmountInr + h.membershipAmountInr)
 
-        canvas.drawText("Total Bags :", totLabelX, y, bodyPaint)
-        canvas.drawText("${h.totalBags}", cAmt, y, rightBold); y += 16f
-
-        canvas.drawText("Total Weight (kg) :", totLabelX, y, bodyPaint)
-        canvas.drawText(String.format(Locale.US, "%.2f", h.totalQuantityKg), cAmt, y, rightBold); y += 16f
-
-        canvas.drawText("Procurement Amount :", totLabelX, y, bodyPaint)
-        canvas.drawText("Rs. ${String.format(Locale.US, "%.2f", procAmt)}", cAmt, y, rightBold); y += 16f
+        drawLeftRight("Total Bags", "${h.totalBags}", size = 7.0f, leftBold = false, rightBold = true)
+        drawLeftRight("Total Weight", "${String.format(Locale.US, "%.2f", h.totalQuantityKg)} kg", size = 7.0f, leftBold = false, rightBold = true)
+        drawLeftRight("Procurement Amount", "Rs. ${String.format(Locale.US, "%.2f", procAmt)}", size = 7.2f, leftBold = false, rightBold = true)
 
         if (h.membershipAmountInr > 0.0) {
-            val dedPaint = Paint(rightBold).apply { color = Color.parseColor("#C62828") }
             val dedLabel = if (h.membershipAmountInr == 1100.0) {
-                "Less: Membership Fee (110 × Rs.10) :"
+                "Less: Membership (110x10)"
             } else {
-                "Less: Membership Share Fee :"
+                "Less: Membership Fee"
             }
-            canvas.drawText(dedLabel, totLabelX, y, bodyPaint)
-            canvas.drawText("- Rs. ${String.format(Locale.US, "%.2f", h.membershipAmountInr)}", cAmt, y, dedPaint); y += 16f
+            drawLeftRight(dedLabel, "- Rs. ${String.format(Locale.US, "%.2f", h.membershipAmountInr)}", size = 7.0f, leftBold = true, rightBold = true)
         } else if (h.membershipEnrolled && h.membershipPaymentMode.equals("CASH", ignoreCase = true)) {
-            canvas.drawText("Membership Fee (Paid in Cash) :", totLabelX, y, bodyPaint)
-            canvas.drawText("Cash", cAmt, y, rightBold); y += 16f
+            drawLeftRight("Membership Fee", "Paid in Cash", size = 7.0f, leftBold = false, rightBold = true)
         }
 
-        canvas.drawRect(totLabelX - 8f, y - 4f, rightEdge, y + 20f, lightTint)
-        canvas.drawRect(totLabelX - 8f, y - 4f, rightEdge, y + 20f, borderPaint)
-        val grandPaint = Paint(rightBold).apply {
-            color = Color.parseColor("#0B6B4F")
-            textSize = 12f
-        }
-        canvas.drawText("Total Payable :", totLabelX, y + 12f, valuePaint)
-        canvas.drawText("Rs. ${String.format(Locale.US, "%.2f", h.totalAmountInr)}", cAmt, y + 12f, grandPaint)
-        y += 34f
+        drawRule(thickLine, gapBefore = 2f, gapAfter = 3.5f)
+        drawLeftRight(
+            "TOTAL PAYABLE",
+            "Rs. ${String.format(Locale.US, "%.2f", h.totalAmountInr)}",
+            size = 9.0f,
+            leftBold = true,
+            rightBold = true,
+            gapAfter = 2f
+        )
+        drawRule(thickLine, gapBefore = 1.5f, gapAfter = 3.5f)
 
-        canvas.drawText("Amount in Words: ${amountInWords(h.totalAmountInr)}", MARGIN, y, valuePaint)
-        y += 16f
+        drawWrapped(
+            text = "In Words: ${amountInWords(h.totalAmountInr)}",
+            size = 6.5f,
+            bold = true,
+            gapAfter = 2.5f
+        )
 
         if (h.revisionNumber > 0) {
-            canvas.drawText(
-                "Revised (Rev ${h.revisionNumber}) by ${h.lastEditedBy} — Reason: ${h.lastEditReason}",
-                MARGIN, y, labelPaint
+            drawWrapped(
+                text = "Revised (Rev ${h.revisionNumber}) by ${h.lastEditedBy} - ${h.lastEditReason}",
+                size = 6.1f,
+                gapAfter = 2f
             )
-            y += 15f
         }
         if (h.remarks.isNotBlank()) {
-            canvas.drawText("Remarks: ${h.remarks}", MARGIN, y, bodyPaint)
-            y += 15f
+            drawWrapped(
+                text = "Remarks: ${h.remarks}",
+                size = 6.2f,
+                gapAfter = 2f
+            )
         }
 
-        if (h.billStatus == BillStatus.CANCELLED) {
-            y += 6f
-            val redBg = Paint().apply { color = Color.parseColor("#FFEBEE") }
-            canvas.drawRect(MARGIN, y, rightEdge, y + 34f, redBg)
-            val redTxt = Paint(valuePaint).apply { color = Color.parseColor("#C62828") }
-            canvas.drawText("CANCELLED / VOID — Reason: ${h.cancellationReason?.label ?: "Unspecified"}", MARGIN + 8f, y + 15f, redTxt)
-            if (h.cancellationNotes.isNotBlank()) {
-                canvas.drawText("Notes: ${h.cancellationNotes}", MARGIN + 8f, y + 28f, bodyPaint)
+        // ---- 2x2 Signature Block (plenty of room for pen signatures on 72mm roll) ----
+        drawRule(dashedLine, gapBefore = 4f, gapAfter = 2f)
+
+        fun drawSignatureRow(
+            leftTitle: String,
+            leftName: String,
+            rightTitle: String,
+            rightName: String
+        ) {
+            val colGap = 10f
+            val colW = (CONTENT_WIDTH - colGap) / 2f
+            val lStart = leftX
+            val lEnd = lStart + colW
+            val rStart = lEnd + colGap
+            val rEnd = rStart + colW
+            val lineY = y + 22f // Writing space for actual signature
+
+            val labelP = makeTextPaint(size = 6.3f, bold = true, align = Paint.Align.CENTER)
+            val nameP = makeTextPaint(size = 5.9f, bold = false, align = Paint.Align.CENTER)
+
+            if (canvas != null) {
+                canvas.drawLine(lStart, lineY, lEnd, lineY, solidLine)
+                canvas.drawText(leftTitle, (lStart + lEnd) / 2f, lineY + 8f, labelP)
+                if (leftName.isNotBlank()) {
+                    canvas.drawText("(${leftName.take(18)})", (lStart + lEnd) / 2f, lineY + 15.5f, nameP)
+                }
+
+                canvas.drawLine(rStart, lineY, rEnd, lineY, solidLine)
+                canvas.drawText(rightTitle, (rStart + rEnd) / 2f, lineY + 8f, labelP)
+                if (rightName.isNotBlank()) {
+                    canvas.drawText("(${rightName.take(18)})", (rStart + rEnd) / 2f, lineY + 15.5f, nameP)
+                }
             }
-            canvas.save()
-            canvas.rotate(-35f, PAGE_WIDTH / 2f, PAGE_HEIGHT / 2f)
-            val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(55, 198, 40, 40)
-                textSize = 72f
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                textAlign = Paint.Align.CENTER
-            }
-            canvas.drawText("CANCELLED / VOID", PAGE_WIDTH / 2f, PAGE_HEIGHT / 2f, wmPaint)
-            canvas.restore()
+            val hasNames = leftName.isNotBlank() || rightName.isNotBlank()
+            y = lineY + if (hasNames) 20f else 13f
         }
 
-        // Bottom 4 Signature Lines: Farmer | Warehousing Officer | Quality Manager | Center In-Charge
-        val sigY = PAGE_HEIGHT - MARGIN - 66f
-        val totalW = rightEdge - MARGIN
-        val gap = 14f
-        val sigW = (totalW - gap * 3f) / 4f
-        val sigLabelCenter = Paint(labelPaint).apply {
-            textAlign = Paint.Align.CENTER
-            textSize = 8.2f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val sigNameCenter = Paint(labelPaint).apply {
-            textAlign = Paint.Align.CENTER
-            textSize = 7.6f
-            color = Color.parseColor("#1A1C1A")
-        }
-
-        val sigCols = listOf(
-            "Farmer Signature" to "",
-            "Warehousing Officer" to "",
-            "Quality Manager" to h.qualityManagerSnapshot.trim(),
-            "Center In-Charge" to h.authorizedSignatory.trim()
+        drawSignatureRow(
+            leftTitle = "Farmer Signature",
+            leftName = "",
+            rightTitle = "Warehousing Officer",
+            rightName = ""
         )
-        sigCols.forEachIndexed { idx, (title, name) ->
-            val x1 = MARGIN + idx * (sigW + gap)
-            val x2 = x1 + sigW
-            val cx = (x1 + x2) / 2f
-            canvas.drawLine(x1, sigY, x2, sigY, borderPaint)
-            canvas.drawText(title, cx, sigY + 12f, sigLabelCenter)
-            if (name.isNotBlank()) {
-                canvas.drawText("(${name.take(20)})", cx, sigY + 23f, sigNameCenter)
-            }
-        }
-
-        val computerNotePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#1A1C1A")
-            textAlign = Paint.Align.CENTER
-            textSize = 8.5f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)
-        }
-        canvas.drawText(
-            "This is a Computer Generated Bill",
-            PAGE_WIDTH / 2f,
-            PAGE_HEIGHT - MARGIN - 22f,
-            computerNotePaint
+        drawSignatureRow(
+            leftTitle = "Quality Manager",
+            leftName = h.qualityManagerSnapshot.trim(),
+            rightTitle = "Center In-Charge",
+            rightName = h.authorizedSignatory.trim()
         )
 
-        val footerPaint = Paint(labelPaint).apply { textAlign = Paint.Align.CENTER; textSize = 7.8f }
-        canvas.drawText(
-            "Saved Offline: $PUBLIC_FOLDER_DISPLAY/${h.billNumber}.pdf • Procurement Officer: ${h.operatorName}",
-            PAGE_WIDTH / 2f,
-            PAGE_HEIGHT - MARGIN - 8f,
-            footerPaint
+        drawRule(dashedLine, gapBefore = 3f, gapAfter = 4f)
+        drawWrapped(
+            text = "This is a Computer Generated Bill",
+            size = 6.6f,
+            bold = true,
+            italic = true,
+            align = Layout.Alignment.ALIGN_CENTER,
+            gapAfter = 2f
         )
+        drawWrapped(
+            text = "Officer: ${h.operatorName.ifBlank { "-" }}",
+            size = 6.0f,
+            align = Layout.Alignment.ALIGN_CENTER,
+            gapAfter = 2f
+        )
+        drawWrapped(
+            text = "धन्यवाद / Thank You",
+            size = 6.4f,
+            bold = true,
+            align = Layout.Alignment.ALIGN_CENTER,
+            gapAfter = 0f
+        )
+
+        return y + BOTTOM_FEED_PADDING
     }
+
+    private fun formatCompactQty(value: Double): String =
+        if (value % 1.0 == 0.0) value.toLong().toString()
+        else String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
 
     private fun amountInWords(amount: Double): String {
         val rupees = floor(amount).toLong()

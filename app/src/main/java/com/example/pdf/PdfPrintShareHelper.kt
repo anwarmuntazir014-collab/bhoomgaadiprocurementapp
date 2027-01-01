@@ -131,6 +131,18 @@ object PdfPrintShareHelper {
                 }
             }
         }
-        printManager.print(jobName, adapter, PrintAttributes.Builder().build())
+        // Default to 3-inch thermal roll (72mm printable width = 2835 mils) in monochrome with no extra margins.
+        val thermalMedia = PrintAttributes.MediaSize(
+            "THERMAL_72MM",
+            "3-inch Thermal (72mm)",
+            2835,
+            7874
+        )
+        val printAttrs = PrintAttributes.Builder()
+            .setMediaSize(thermalMedia)
+            .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+            .setColorMode(PrintAttributes.COLOR_MODE_MONOCHROME)
+            .build()
+        printManager.print(jobName, adapter, printAttrs)
     }
 }
