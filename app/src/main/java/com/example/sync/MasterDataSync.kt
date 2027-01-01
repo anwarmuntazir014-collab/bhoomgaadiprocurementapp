@@ -21,15 +21,19 @@ data class MasterSyncSummary(
     val blocksSynced: Int,
     val clustersSynced: Int,
     val villagesSynced: Int,
-    val bankBranchesSynced: Int
+    val bankBranchesSynced: Int,
+    val itemsWarning: String = ""
 ) {
     val totalRecords: Int
         get() = itemsSynced + locationsSynced + godownsSynced + blocksSynced + clustersSynced + villagesSynced + bankBranchesSynced
 
-    fun toDisplayString(isHindi: Boolean = false): String = if (isHindi) {
-        "$itemsSynced उपज • $locationsSynced स्थान • $godownsSynced गोदाम • $blocksSynced ब्लॉक • $clustersSynced क्लस्टर • $villagesSynced गाँव • $bankBranchesSynced बैंक"
-    } else {
-        "$itemsSynced items • $locationsSynced locations • $godownsSynced godowns • $blocksSynced blocks • $clustersSynced clusters • $villagesSynced villages • $bankBranchesSynced banks"
+    fun toDisplayString(isHindi: Boolean = false): String {
+        val base = if (isHindi) {
+            "$itemsSynced उपज • $locationsSynced स्थान • $godownsSynced गोदाम • $blocksSynced ब्लॉक • $clustersSynced क्लस्टर • $villagesSynced गाँव • $bankBranchesSynced बैंक"
+        } else {
+            "$itemsSynced items • $locationsSynced locations • $godownsSynced godowns • $blocksSynced blocks • $clustersSynced clusters • $villagesSynced villages • $bankBranchesSynced banks"
+        }
+        return if (itemsWarning.isNotBlank()) "$base ($itemsWarning)" else base
     }
 }
 
@@ -65,13 +69,14 @@ object MasterDataSync {
             var itemsSynced = 0
             for (item in remote.items) {
                 val key = item.name.trim().lowercase()
-                if (key.isEmpty() || item.ratePerKg <= 0.0) continue
+                if (key.isEmpty()) continue
+                val cleanRate = item.ratePerKg.coerceAtLeast(0.0)
                 val existing = existingProducts[key]
                 val status = if (item.isActive) RecordStatus.ACTIVE else RecordStatus.INACTIVE
                 val entity = if (existing != null) {
                     existing.copy(
                         stockItemName = item.name.trim(),
-                        ratePerKg = item.ratePerKg,
+                        ratePerKg = cleanRate,
                         displayOrder = item.displayOrder,
                         status = status,
                         updatedAt = now
@@ -80,7 +85,7 @@ object MasterDataSync {
                     ProductEntity(
                         productId = "prod_${UUID.randomUUID().toString().take(8)}",
                         stockItemName = item.name.trim(),
-                        ratePerKg = item.ratePerKg,
+                        ratePerKg = cleanRate,
                         procurementYear = prefs.procurementYear,
                         displayOrder = item.displayOrder,
                         status = status,
@@ -233,6 +238,15 @@ object MasterDataSync {
                 banksSynced++
             }
 
+            val itemsWarning = when {
+                itemsSynced > 0 -> ""
+                !remote.itemsTabFound -> "Items tab not found in Sheet"
+                remote.itemsRawRows > 0 -> "Check Items tab headers/rates & update Apps Script"
+                seenLocations.isNotEmpty() || seenBlocks.isNotEmpty() || banksSynced > 0 ->
+                    "No items found in Items tab (check numeric RatePerKg & Apps Script version)"
+                else -> ""
+            }
+
             val summary = MasterSyncSummary(
                 itemsSynced = itemsSynced,
                 locationsSynced = seenLocations.size,
@@ -240,7 +254,8 @@ object MasterDataSync {
                 blocksSynced = seenBlocks.size,
                 clustersSynced = seenClusters.size,
                 villagesSynced = seenVillages.size,
-                bankBranchesSynced = banksSynced
+                bankBranchesSynced = banksSynced,
+                itemsWarning = itemsWarning
             )
             prefs.lastMasterSyncTimestamp = now
             prefs.lastMasterSyncSummary = summary.toDisplayString(isHindi = false)

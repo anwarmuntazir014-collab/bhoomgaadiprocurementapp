@@ -2,12 +2,10 @@ package com.example.pdf
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
-import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -28,6 +26,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 object BhoomgaadiCompanyInfo {
     const val FULL_NAME_HI = "भूम्गादी जैविक कृषक उत्पादक कंपनी मर्यादित"
@@ -45,12 +44,12 @@ data class GeneratedPdfResult(
 )
 
 object BillPdfGenerator {
-    // 3-inch (80mm roll / 72mm printable width) at 72 dpi: 72mm * 72 / 25.4 ≈ 204pt
+    // 3-inch (80mm roll / 72mm printable width) at 72 dpi: 72mm * 72 / 25.4 ≈ 204.09pt
     const val THERMAL_WIDTH_MM = 72
     const val THERMAL_PAGE_WIDTH_PT = 204
-    private const val MARGIN_H = 8f
-    private const val CONTENT_WIDTH = THERMAL_PAGE_WIDTH_PT - (MARGIN_H * 2f) // 188pt
-    private const val TOP_PADDING = 10f
+    private const val MARGIN_H = 10f // Safe margin so edges never clip on 203 dpi thermal heads
+    private const val CONTENT_WIDTH = THERMAL_PAGE_WIDTH_PT - (MARGIN_H * 2f) // 184pt
+    private const val TOP_PADDING = 8f
     private const val BOTTOM_FEED_PADDING = 22f // Extra feed room for thermal tear bar / cutter
     const val PUBLIC_FOLDER_DISPLAY = "Documents/Bhoomgaadi/Bills"
 
@@ -62,25 +61,121 @@ object BillPdfGenerator {
         val internalDir = File(context.filesDir, "bills_pdf").apply { mkdirs() }
         val internalFile = File(internalDir, fileName)
 
-        // Two-pass layout: measure exact receipt height first so 72mm thermal roll has zero wasted paper or clipping
-        val measuredHeight = drawThermalReceipt(context = context, canvas = null, bill = bill)
-        val pageHeight = ceil(measuredHeight).toInt().coerceAtLeast(240)
-
-        val document = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(THERMAL_PAGE_WIDTH_PT, pageHeight, 1).create()
-        val page = document.startPage(pageInfo)
-        page.canvas.drawColor(Color.WHITE)
-        drawThermalReceipt(context = context, canvas = page.canvas, bill = bill)
-        document.finishPage(page)
-
-        FileOutputStream(internalFile).use { fos ->
-            document.writeTo(fos)
-        }
-        document.close()
+        writeSingleOrMultiCopyPdf(
+            context = context,
+            bill = bill,
+            outputFile = internalFile,
+            copyLabels = listOf(baseCopyLabel(bill, "Farmer Copy"))
+        )
 
         // 2. Save exact <BillNo>.pdf into visible offline folder Documents/Bhoomgaadi/Bills/
         val publicPath = saveToPublicOfflineFolder(context, internalFile, fileName)
         return GeneratedPdfResult(internalFile = internalFile, publicDisplayPath = publicPath)
+    }
+
+    /**
+     * Generates a temporary multi-copy thermal PDF (e.g., Farmer Copy / Office Copy / Godown Copy)
+     * in cacheDir so "Print 3 Copies" actually prints 3 labeled receipts without altering the
+     * archived 1-page bill PDF.
+     */
+    fun generatePrintableMultiCopyPdf(context: Context, bill: BillWithItems, copies: Int = 3): File {
+        val safeBillNo = bill.header.billNumber.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val tmpDir = File(context.cacheDir, "print_tmp").apply { mkdirs() }
+        val outFile = File(tmpDir, "${safeBillNo}_${copies}copies.pdf")
+        val copyNames = when {
+            copies <= 1 -> listOf(baseCopyLabel(bill, "Farmer Copy"))
+            copies == 2 -> listOf(baseCopyLabel(bill, "Farmer Copy"), baseCopyLabel(bill, "Office Copy"))
+            copies == 3 -> listOf(
+                baseCopyLabel(bill, "Farmer Copy"),
+                baseCopyLabel(bill, "Office Copy"),
+                baseCopyLabel(bill, "Godown Copy")
+            )
+            else -> (1..copies).map { baseCopyLabel(bill, "Copy $it") }
+        }
+        writeSingleOrMultiCopyPdf(context = context, bill = bill, outputFile = outFile, copyLabels = copyNames)
+        return outFile
+    }
+
+    private fun baseCopyLabel(bill: BillWithItems, label: String): String =
+        if (bill.header.revisionNumber > 0) "$label (Rev ${bill.header.revisionNumber})" else label
+
+    private fun writeSingleOrMultiCopyPdf(
+        context: Context,
+        bill: BillWithItems,
+        outputFile: File,
+        copyLabels: List<String>
+    ) {
+        val thermalLogo = createThermalLogoBitmap(context, targetSizePx = 224)
+        val document = PdfDocument()
+        try {
+            copyLabels.forEachIndexed { idx, copyLabel ->
+                // Two-pass layout per copy: measure exact height first so 72mm roll has zero wasted paper or clipping
+                val measuredHeight = drawThermalReceipt(
+                    canvas = null,
+                    bill = bill,
+                    copyLabel = copyLabel,
+                    thermalLogo = null
+                )
+                val pageHeight = ceil(measuredHeight).toInt().coerceAtLeast(240)
+                val pageInfo = PdfDocument.PageInfo.Builder(THERMAL_PAGE_WIDTH_PT, pageHeight, idx + 1).create()
+                val page = document.startPage(pageInfo)
+                page.canvas.drawColor(Color.WHITE)
+                drawThermalReceipt(
+                    canvas = page.canvas,
+                    bill = bill,
+                    copyLabel = copyLabel,
+                    thermalLogo = thermalLogo
+                )
+                document.finishPage(page)
+            }
+            FileOutputStream(outputFile).use { fos ->
+                document.writeTo(fos)
+            }
+        } finally {
+            document.close()
+            thermalLogo?.recycle()
+        }
+    }
+
+    /**
+     * Flattens transparency onto pure white and converts logo pixels directly to high-contrast
+     * monochrome grayscale in Kotlin (avoids Android PdfDocument ColorMatrix/ColorFilter bugs).
+     */
+    private fun createThermalLogoBitmap(context: Context, targetSizePx: Int): Bitmap? {
+        return runCatching {
+            val raw = BitmapFactory.decodeResource(context.resources, R.drawable.bhoomgaadi_logo) ?: return null
+            val scaled = if (raw.width != targetSizePx || raw.height != targetSizePx) {
+                Bitmap.createScaledBitmap(raw, targetSizePx, targetSizePx, true).also {
+                    if (it !== raw) raw.recycle()
+                }
+            } else {
+                raw
+            }
+            val out = Bitmap.createBitmap(targetSizePx, targetSizePx, Bitmap.Config.ARGB_8888)
+            val whiteCanvas = Canvas(out)
+            whiteCanvas.drawColor(Color.WHITE)
+            whiteCanvas.drawBitmap(scaled, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+            if (scaled !== out) scaled.recycle()
+
+            val pixels = IntArray(targetSizePx * targetSizePx)
+            out.getPixels(pixels, 0, targetSizePx, 0, 0, targetSizePx, targetSizePx)
+            for (i in pixels.indices) {
+                val c = pixels[i]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                // Luminance with gentle high-contrast curve for crisp 203 dpi thermal dithering
+                val lum = (0.299f * r + 0.587f * g + 0.114f * b)
+                val outGray = when {
+                    lum >= 225f -> 255 // keep paper pure white (no halftone speckles)
+                    lum <= 125f -> 0   // keep dark green/red logo strokes crisp pure black
+                    else -> (((lum - 125f) / 100f) * 255f).roundToInt().coerceIn(0, 255)
+                }
+                pixels[i] = Color.rgb(outGray, outGray, outGray)
+            }
+            out.setPixels(pixels, 0, targetSizePx, 0, 0, targetSizePx, targetSizePx)
+            out
+        }.getOrNull()
     }
 
     private fun saveToPublicOfflineFolder(context: Context, sourceFile: File, fileName: String): String {
@@ -134,9 +229,10 @@ object BillPdfGenerator {
      * Returns the total required receipt height in points.
      */
     private fun drawThermalReceipt(
-        context: Context,
         canvas: Canvas?,
-        bill: BillWithItems
+        bill: BillWithItems,
+        copyLabel: String,
+        thermalLogo: Bitmap?
     ): Float {
         val h = bill.header
         val leftX = MARGIN_H
@@ -145,27 +241,30 @@ object BillPdfGenerator {
         val contentWInt = CONTENT_WIDTH.toInt()
         var y = TOP_PADDING
 
-        // Monochrome thermal-optimized paints (pure black only — no light grays that fade on thermal heads)
+        // Monochrome thermal-optimized paints (pure black, thicker strokes for crisp 203 dpi printing)
         val solidLine = Paint().apply {
             color = Color.BLACK
             style = Paint.Style.STROKE
-            strokeWidth = 0.9f
+            strokeWidth = 1.05f
+            isAntiAlias = false
         }
         val thickLine = Paint().apply {
             color = Color.BLACK
             style = Paint.Style.STROKE
-            strokeWidth = 1.4f
+            strokeWidth = 1.6f
+            isAntiAlias = false
         }
-        val dashedLine = Paint().apply {
+        val dashedSegPaint = Paint().apply {
             color = Color.BLACK
             style = Paint.Style.STROKE
-            strokeWidth = 0.6f
-            pathEffect = DashPathEffect(floatArrayOf(3f, 2f), 0f)
+            strokeWidth = 0.9f
+            isAntiAlias = false
         }
         val boxStroke = Paint().apply {
             color = Color.BLACK
             style = Paint.Style.STROKE
-            strokeWidth = 1.1f
+            strokeWidth = 1.2f
+            isAntiAlias = false
         }
 
         fun makeTextPaint(
@@ -194,13 +293,13 @@ object BillPdfGenerator {
             align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL,
             x: Float = leftX,
             width: Int = contentWInt,
-            gapAfter: Float = 1.5f
+            gapAfter: Float = 1.6f
         ) {
             val tp = makeTextPaint(size = size, bold = bold, italic = italic, align = Paint.Align.LEFT)
             val layout = StaticLayout.Builder.obtain(text, 0, text.length, tp, width.coerceAtLeast(24))
                 .setAlignment(align)
-                .setLineSpacing(0f, 1.08f)
-                .setIncludePad(false)
+                .setLineSpacing(0f, 1.1f)
+                .setIncludePad(true)
                 .build()
             if (canvas != null) {
                 canvas.save()
@@ -225,41 +324,58 @@ object BillPdfGenerator {
             val leftTp = makeTextPaint(size = size, bold = leftBold, align = Paint.Align.LEFT)
             val leftLayout = StaticLayout.Builder.obtain(leftText, 0, leftText.length, leftTp, leftWidth)
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setLineSpacing(0f, 1.06f)
-                .setIncludePad(false)
+                .setLineSpacing(0f, 1.08f)
+                .setIncludePad(true)
                 .build()
+            val maxAscent = maxOf(-leftTp.fontMetrics.ascent, -rightPaint.fontMetrics.ascent)
+            val leftTopOffset = maxAscent - (-leftTp.fontMetrics.ascent)
             if (canvas != null) {
-                val baseline = y - leftTp.fontMetrics.ascent
+                val baseline = y + leftLayout.getLineBaseline(0) + leftTopOffset
                 canvas.drawText(rightText, rightX, baseline, rightPaint)
                 canvas.save()
-                canvas.translate(leftX, y)
+                canvas.translate(leftX, y + leftTopOffset)
                 leftLayout.draw(canvas)
                 canvas.restore()
             }
             val rightLineH = (-rightPaint.fontMetrics.ascent + rightPaint.fontMetrics.descent)
-            y += maxOf(leftLayout.height.toFloat(), rightLineH) + gapAfter
+            y += maxOf(leftLayout.height.toFloat() + leftTopOffset, rightLineH) + gapAfter
         }
 
+        val metaLabelW = 54f
+        val metaColonX = leftX + metaLabelW
+        val metaValX = metaColonX + 6f
+        val metaValW = (rightX - metaValX).toInt().coerceAtLeast(40)
+
         fun drawMeta(label: String, value: String, valueBold: Boolean = false) {
-            val labelW = 60f
-            val valX = leftX + labelW
-            val valW = (CONTENT_WIDTH - labelW).toInt().coerceAtLeast(40)
-            val labelTp = makeTextPaint(size = 6.7f, bold = false)
-            val valTp = makeTextPaint(size = 6.9f, bold = valueBold)
-            val valText = ": $value"
-            val layout = StaticLayout.Builder.obtain(valText, 0, valText.length, valTp, valW)
+            val labelTp = makeTextPaint(size = 6.5f, bold = false)
+            val valTp = makeTextPaint(size = 6.7f, bold = valueBold)
+            val layout = StaticLayout.Builder.obtain(value, 0, value.length, valTp, metaValW)
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setLineSpacing(0f, 1.05f)
-                .setIncludePad(false)
+                .setLineSpacing(0f, 1.08f)
+                .setIncludePad(true)
                 .build()
             if (canvas != null) {
-                canvas.drawText(label, leftX, y - valTp.fontMetrics.ascent, labelTp)
+                val baseline = y + layout.getLineBaseline(0)
+                canvas.drawText(label, leftX, baseline, labelTp)
+                canvas.drawText(":", metaColonX, baseline, labelTp)
                 canvas.save()
-                canvas.translate(valX, y)
+                canvas.translate(metaValX, y)
                 layout.draw(canvas)
                 canvas.restore()
             }
-            y += layout.height + 1.8f
+            y += layout.height + 1.4f
+        }
+
+        fun drawMetaBlankLine(label: String) {
+            val labelTp = makeTextPaint(size = 6.5f, bold = false)
+            val lineH = (-labelTp.fontMetrics.ascent + labelTp.fontMetrics.descent)
+            if (canvas != null) {
+                val baseline = y - labelTp.fontMetrics.ascent
+                canvas.drawText(label, leftX, baseline, labelTp)
+                canvas.drawText(":", metaColonX, baseline, labelTp)
+                canvas.drawLine(metaValX, baseline + 1.2f, rightX, baseline + 1.2f, solidLine)
+            }
+            y += lineH + 2.6f
         }
 
         fun drawRule(paint: Paint, gapBefore: Float = 3f, gapAfter: Float = 3.5f) {
@@ -268,85 +384,77 @@ object BillPdfGenerator {
             y += gapAfter
         }
 
+        // Explicit dash segments avoid DashPathEffect dropouts/skew on thermal PDF renderers
+        fun drawDashedRule(gapBefore: Float = 3f, gapAfter: Float = 3.5f) {
+            y += gapBefore
+            if (canvas != null) {
+                val dashLen = 4f
+                val gapLen = 2.8f
+                var x = leftX
+                while (x < rightX) {
+                    val segEnd = (x + dashLen).coerceAtMost(rightX)
+                    canvas.drawLine(x, y, segEnd, y, dashedSegPaint)
+                    x += dashLen + gapLen
+                }
+            }
+            y += gapAfter
+        }
+
         // ---- Copy label ----
-        val copyLabel = if (h.revisionNumber > 0) "Farmer Copy (Rev ${h.revisionNumber})" else "Farmer Copy"
         drawWrapped(
             text = copyLabel,
-            size = 6.3f,
+            size = 6.2f,
             align = Layout.Alignment.ALIGN_OPPOSITE,
-            gapAfter = 2f
+            gapAfter = 2.5f
         )
 
-        // ---- Centered monochrome-optimized Logo ----
-        val logoSize = 46f
+        // ---- Centered pre-flattened monochrome Logo (no ColorFilter -> exact alignment on thermal PDFs) ----
+        val logoSize = 48f
         val logoLeft = centerX - (logoSize / 2f)
-        if (canvas != null) {
-            runCatching {
-                BitmapFactory.decodeResource(context.resources, R.drawable.bhoomgaadi_logo)
-            }.getOrNull()?.let { bmp ->
-                val dest = RectF(logoLeft, y, logoLeft + logoSize, y + logoSize)
-                // Desaturate and slightly boost contrast for crisp B&W thermal printing
-                val cm = ColorMatrix().apply {
-                    setSaturation(0f)
-                    val contrast = 1.25f
-                    val translate = (-0.5f * contrast + 0.5f) * 255f
-                    postConcat(
-                        ColorMatrix(
-                            floatArrayOf(
-                                contrast, 0f, 0f, 0f, translate,
-                                0f, contrast, 0f, 0f, translate,
-                                0f, 0f, contrast, 0f, translate,
-                                0f, 0f, 0f, 1f, 0f
-                            )
-                        )
-                    )
-                }
-                val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                    colorFilter = ColorMatrixColorFilter(cm)
-                }
-                canvas.drawBitmap(bmp, null, dest, bmpPaint)
-                bmp.recycle()
-            }
+        if (canvas != null && thermalLogo != null) {
+            val dest = RectF(logoLeft, y, logoLeft + logoSize, y + logoSize)
+            val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(thermalLogo, null, dest, bmpPaint)
         }
-        y += logoSize + 4f
+        y += logoSize + 4.5f
 
         // ---- Official Bhoomgaadi Hindi Company Header ----
         drawWrapped(
             text = BhoomgaadiCompanyInfo.FULL_NAME_HI,
-            size = 9.2f,
+            size = 8.9f,
             bold = true,
             align = Layout.Alignment.ALIGN_CENTER,
-            gapAfter = 2f
+            gapAfter = 1.8f
         )
         drawWrapped(
             text = "CIN: ${BhoomgaadiCompanyInfo.CIN}",
-            size = 6.4f,
+            size = 6.2f,
             bold = true,
             align = Layout.Alignment.ALIGN_CENTER,
-            gapAfter = 1f
+            gapAfter = 0.8f
         )
         drawWrapped(
             text = "GST: ${BhoomgaadiCompanyInfo.GST}",
-            size = 6.4f,
+            size = 6.2f,
             bold = true,
             align = Layout.Alignment.ALIGN_CENTER,
-            gapAfter = 1.5f
+            gapAfter = 1.4f
         )
         drawWrapped(
             text = BhoomgaadiCompanyInfo.REGD_OFFICE_HI,
-            size = 6.0f,
+            size = 5.8f,
             align = Layout.Alignment.ALIGN_CENTER,
-            gapAfter = 1.2f
+            gapAfter = 1.0f
         )
         drawWrapped(
             text = BhoomgaadiCompanyInfo.CURRENT_ADDRESS_HI,
-            size = 6.0f,
+            size = 5.8f,
             align = Layout.Alignment.ALIGN_CENTER,
-            gapAfter = 1.2f
+            gapAfter = 1.0f
         )
         drawWrapped(
             text = BhoomgaadiCompanyInfo.CONTACT_HI,
-            size = 6.6f,
+            size = 6.4f,
             bold = true,
             align = Layout.Alignment.ALIGN_CENTER,
             gapAfter = 2.5f
@@ -355,7 +463,7 @@ object BillPdfGenerator {
         drawRule(thickLine, gapBefore = 1.5f, gapAfter = 3f)
         drawWrapped(
             text = "किसान खरीद रसीद\nFARMER PROCUREMENT RECEIPT",
-            size = 7.4f,
+            size = 7.2f,
             bold = true,
             align = Layout.Alignment.ALIGN_CENTER,
             gapAfter = 1.5f
@@ -369,7 +477,7 @@ object BillPdfGenerator {
             drawWrapped(
                 text = "*** CANCELLED / VOID ***\nReason: ${h.cancellationReason?.label ?: "Unspecified"}" +
                     if (h.cancellationNotes.isNotBlank()) "\n${h.cancellationNotes}" else "",
-                size = 7.0f,
+                size = 6.8f,
                 bold = true,
                 align = Layout.Alignment.ALIGN_CENTER,
                 x = leftX + 4f,
@@ -385,7 +493,7 @@ object BillPdfGenerator {
         drawMeta("Bill No.", h.billNumber, valueBold = true)
         drawMeta("Date", dateStr, valueBold = false)
 
-        drawRule(dashedLine, gapBefore = 2.5f, gapAfter = 3.5f)
+        drawDashedRule(gapBefore = 2.5f, gapAfter = 3.5f)
 
         // ---- Farmer & Procurement Details (Aadhaar & Bank masked) ----
         drawMeta("Farmer", h.farmerNameSnapshot, valueBold = true)
@@ -438,14 +546,14 @@ object BillPdfGenerator {
             drawMeta("Bank/A/C", bankLine)
         }
 
-        drawRule(dashedLine, gapBefore = 2.5f, gapAfter = 3.5f)
+        drawDashedRule(gapBefore = 2.5f, gapAfter = 3.5f)
         drawMeta("Location", h.locationNameSnapshot.ifBlank { "-" })
         drawMeta("Temp Godown", h.godownNameSnapshot.ifBlank { "-" })
-        drawMeta("Perm Godown", "____________________")
+        drawMetaBlankLine("Perm Godown")
 
-        // ---- Items Section (2-line thermal format — readable on 72mm!) ----
+        // ---- Items Section (2-line thermal format — crisp & readable on 72mm!) ----
         drawRule(solidLine, gapBefore = 3f, gapAfter = 2.5f)
-        drawLeftRight("ITEM  (Bags x Wt | Moist | Rate)", "AMOUNT (Rs.)", size = 6.3f, leftBold = true, rightBold = true, gapAfter = 2f)
+        drawLeftRight("ITEM (Bags x Wt | Moist | Rate)", "AMT (Rs.)", size = 6.2f, leftBold = true, rightBold = true, gapAfter = 2f)
         drawRule(solidLine, gapBefore = 0.5f, gapAfter = 3f)
 
         val sortedItems = bill.items.sortedBy { it.lineOrder }
@@ -460,18 +568,18 @@ object BillPdfGenerator {
             drawLeftRight(
                 leftText = "${idx + 1}. ${item.stockItemNameSnapshot}",
                 rightText = String.format(Locale.US, "%.2f", item.lineAmountInr),
-                size = 7.3f,
+                size = 7.1f,
                 leftBold = true,
                 rightBold = true,
                 gapAfter = 0.8f
             )
             drawWrapped(
                 text = "   ${item.bagCount} bags x ${wtBagDisplay}kg = ${String.format(Locale.US, "%.2f", item.netQuantityKg)}kg | M:$moist @ Rs.${formatCompactQty(item.ratePerKg)}",
-                size = 6.2f,
+                size = 6.0f,
                 gapAfter = 2.2f
             )
             if (idx < sortedItems.lastIndex) {
-                drawRule(dashedLine, gapBefore = 0.5f, gapAfter = 2.2f)
+                drawDashedRule(gapBefore = 0.5f, gapAfter = 2.2f)
             }
         }
 
@@ -479,9 +587,9 @@ object BillPdfGenerator {
         drawRule(solidLine, gapBefore = 2.5f, gapAfter = 3.5f)
         val procAmt = if (h.procurementAmountInr > 0.0) h.procurementAmountInr else (h.totalAmountInr + h.membershipAmountInr)
 
-        drawLeftRight("Total Bags", "${h.totalBags}", size = 7.0f, leftBold = false, rightBold = true)
-        drawLeftRight("Total Weight", "${String.format(Locale.US, "%.2f", h.totalQuantityKg)} kg", size = 7.0f, leftBold = false, rightBold = true)
-        drawLeftRight("Procurement Amount", "Rs. ${String.format(Locale.US, "%.2f", procAmt)}", size = 7.2f, leftBold = false, rightBold = true)
+        drawLeftRight("Total Bags", "${h.totalBags}", size = 6.8f, leftBold = false, rightBold = true)
+        drawLeftRight("Total Weight", "${String.format(Locale.US, "%.2f", h.totalQuantityKg)} kg", size = 6.8f, leftBold = false, rightBold = true)
+        drawLeftRight("Procurement Amount", "Rs. ${String.format(Locale.US, "%.2f", procAmt)}", size = 7.0f, leftBold = false, rightBold = true)
 
         if (h.membershipAmountInr > 0.0) {
             val dedLabel = if (h.membershipAmountInr == 1100.0) {
@@ -489,16 +597,16 @@ object BillPdfGenerator {
             } else {
                 "Less: Membership Fee"
             }
-            drawLeftRight(dedLabel, "- Rs. ${String.format(Locale.US, "%.2f", h.membershipAmountInr)}", size = 7.0f, leftBold = true, rightBold = true)
+            drawLeftRight(dedLabel, "- Rs. ${String.format(Locale.US, "%.2f", h.membershipAmountInr)}", size = 6.8f, leftBold = true, rightBold = true)
         } else if (h.membershipEnrolled && h.membershipPaymentMode.equals("CASH", ignoreCase = true)) {
-            drawLeftRight("Membership Fee", "Paid in Cash", size = 7.0f, leftBold = false, rightBold = true)
+            drawLeftRight("Membership Fee", "Paid in Cash", size = 6.8f, leftBold = false, rightBold = true)
         }
 
         drawRule(thickLine, gapBefore = 2f, gapAfter = 3.5f)
         drawLeftRight(
             "TOTAL PAYABLE",
             "Rs. ${String.format(Locale.US, "%.2f", h.totalAmountInr)}",
-            size = 9.0f,
+            size = 8.8f,
             leftBold = true,
             rightBold = true,
             gapAfter = 2f
@@ -507,7 +615,7 @@ object BillPdfGenerator {
 
         drawWrapped(
             text = "In Words: ${amountInWords(h.totalAmountInr)}",
-            size = 6.5f,
+            size = 6.3f,
             bold = true,
             gapAfter = 2.5f
         )
@@ -515,20 +623,20 @@ object BillPdfGenerator {
         if (h.revisionNumber > 0) {
             drawWrapped(
                 text = "Revised (Rev ${h.revisionNumber}) by ${h.lastEditedBy} - ${h.lastEditReason}",
-                size = 6.1f,
+                size = 6.0f,
                 gapAfter = 2f
             )
         }
         if (h.remarks.isNotBlank()) {
             drawWrapped(
                 text = "Remarks: ${h.remarks}",
-                size = 6.2f,
+                size = 6.0f,
                 gapAfter = 2f
             )
         }
 
         // ---- 2x2 Signature Block (plenty of room for pen signatures on 72mm roll) ----
-        drawRule(dashedLine, gapBefore = 4f, gapAfter = 2f)
+        drawDashedRule(gapBefore = 4f, gapAfter = 2f)
 
         fun drawSignatureRow(
             leftTitle: String,
@@ -542,26 +650,26 @@ object BillPdfGenerator {
             val lEnd = lStart + colW
             val rStart = lEnd + colGap
             val rEnd = rStart + colW
-            val lineY = y + 22f // Writing space for actual signature
+            val lineY = y + 23f // Clean writing space for actual signature
 
-            val labelP = makeTextPaint(size = 6.3f, bold = true, align = Paint.Align.CENTER)
-            val nameP = makeTextPaint(size = 5.9f, bold = false, align = Paint.Align.CENTER)
+            val labelP = makeTextPaint(size = 6.1f, bold = true, align = Paint.Align.CENTER)
+            val nameP = makeTextPaint(size = 5.7f, bold = false, align = Paint.Align.CENTER)
 
             if (canvas != null) {
                 canvas.drawLine(lStart, lineY, lEnd, lineY, solidLine)
-                canvas.drawText(leftTitle, (lStart + lEnd) / 2f, lineY + 8f, labelP)
+                canvas.drawText(leftTitle, (lStart + lEnd) / 2f, lineY + 9f, labelP)
                 if (leftName.isNotBlank()) {
-                    canvas.drawText("(${leftName.take(18)})", (lStart + lEnd) / 2f, lineY + 15.5f, nameP)
+                    canvas.drawText("(${leftName.take(18)})", (lStart + lEnd) / 2f, lineY + 17f, nameP)
                 }
 
                 canvas.drawLine(rStart, lineY, rEnd, lineY, solidLine)
-                canvas.drawText(rightTitle, (rStart + rEnd) / 2f, lineY + 8f, labelP)
+                canvas.drawText(rightTitle, (rStart + rEnd) / 2f, lineY + 9f, labelP)
                 if (rightName.isNotBlank()) {
-                    canvas.drawText("(${rightName.take(18)})", (rStart + rEnd) / 2f, lineY + 15.5f, nameP)
+                    canvas.drawText("(${rightName.take(18)})", (rStart + rEnd) / 2f, lineY + 17f, nameP)
                 }
             }
             val hasNames = leftName.isNotBlank() || rightName.isNotBlank()
-            y = lineY + if (hasNames) 20f else 13f
+            y = lineY + if (hasNames) 22f else 15f
         }
 
         drawSignatureRow(
@@ -577,10 +685,10 @@ object BillPdfGenerator {
             rightName = h.authorizedSignatory.trim()
         )
 
-        drawRule(dashedLine, gapBefore = 3f, gapAfter = 4f)
+        drawDashedRule(gapBefore = 3f, gapAfter = 4f)
         drawWrapped(
             text = "This is a Computer Generated Bill",
-            size = 6.6f,
+            size = 6.4f,
             bold = true,
             italic = true,
             align = Layout.Alignment.ALIGN_CENTER,
@@ -588,13 +696,13 @@ object BillPdfGenerator {
         )
         drawWrapped(
             text = "Officer: ${h.operatorName.ifBlank { "-" }}",
-            size = 6.0f,
+            size = 5.8f,
             align = Layout.Alignment.ALIGN_CENTER,
             gapAfter = 2f
         )
         drawWrapped(
             text = "धन्यवाद / Thank You",
-            size = 6.4f,
+            size = 6.2f,
             bold = true,
             align = Layout.Alignment.ALIGN_CENTER,
             gapAfter = 0f
@@ -607,7 +715,7 @@ object BillPdfGenerator {
         if (value % 1.0 == 0.0) value.toLong().toString()
         else String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
 
-    private fun amountInWords(amount: Double): String {
+    fun amountInWords(amount: Double): String {
         val rupees = floor(amount).toLong()
         val paise = ((amount - rupees) * 100).toInt()
         val words = numberToIndianWords(rupees)

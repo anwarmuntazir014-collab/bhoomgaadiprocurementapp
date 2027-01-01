@@ -195,6 +195,14 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
         }
     }
 
+    suspend fun getFarmerMobile(farmerUuid: String): String {
+        val selected = _uiState.value.draft.selectedFarmer
+        if (selected?.farmerUuid == farmerUuid && selected.mobileNumber.isNotBlank()) {
+            return selected.mobileNumber
+        }
+        return repository.getFarmerByUuid(farmerUuid)?.mobileNumber.orEmpty()
+    }
+
     fun saveVerificationDocuments(
         farmerUuid: String,
         farmerPhotoPath: String,
@@ -348,6 +356,10 @@ class CreateBillViewModel(private val repository: ProcurementRepository) : ViewM
         }
         val netKg = bagCount * weightPerBagKg
         val effectiveRate = rateOverride?.takeIf { it > 0.0 } ?: product.ratePerKg
+        if (effectiveRate <= 0.0) {
+            _uiState.update { it.copy(errorMessage = "Enter a valid Rate (₹/kg) greater than 0.") }
+            return
+        }
         val editingId = _uiState.value.editingLineId
         val newLine = BillDraftLineItem(
             id = editingId ?: UUID.randomUUID().toString(),

@@ -839,9 +839,14 @@ private fun MasterDataTab(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(p.stockItemName, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "₹${formatQty(p.ratePerKg)}/kg • ${p.status.labelFor(language)}",
+                            if (p.ratePerKg <= 0.0) {
+                                if (isHindi) "दर लंबित (₹0/kg) • ${p.status.labelFor(language)}"
+                                else "Rate pending (₹0/kg) • ${p.status.labelFor(language)}"
+                            } else {
+                                "₹${formatQty(p.ratePerKg)}/kg • ${p.status.labelFor(language)}"
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                            color = if (p.ratePerKg <= 0.0) ProcurementOrange else TextSecondary
                         )
                     }
                     Switch(

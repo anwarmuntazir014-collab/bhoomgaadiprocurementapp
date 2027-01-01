@@ -29,7 +29,10 @@ import com.example.sync.DriveUploadWorker
 import com.example.ui.components.*
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.*
+import com.example.domain.model.AppLanguage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 private val WhatsAppGreen = Color(0xFF1FAF38)
@@ -50,10 +53,14 @@ fun BillDetailScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val strings = LocalAppStrings.current
     val language = strings.language
+    val isHindi = language == AppLanguage.HINDI
 
     var showCancelDialog by remember { mutableStateOf(false) }
     var selectedCancelReason by remember { mutableStateOf(CancellationReason.INCORRECT_WEIGHT) }
     var cancelNotes by remember { mutableStateOf("") }
+    var whatsAppChoice by remember {
+        mutableStateOf<Pair<com.example.data.local.entities.BillWithItems, String>?>(null)
+    }
 
     fun ensurePdf(action: (File) -> Unit) {
         val current = bill ?: return
@@ -68,6 +75,31 @@ fun BillDetailScreen(
                         scope.launch { snackbarHostState.showSnackbar(err.message ?: "PDF error") }
                     }
                 )
+            }
+        }
+    }
+
+    fun sendPdfToWhatsApp(
+        current: com.example.data.local.entities.BillWithItems,
+        rawPhone: String?
+    ) {
+        val h = current.header
+        val caption = "${strings.brandName} • ${strings.billNumber}: ${h.billNumber}\n" +
+            "${strings.farmerNameLabel}: ${h.farmerNameSnapshot}\n" +
+            "${strings.dateLabel}: ${formatShortDate(h.billDateMillis)}\n" +
+            "${strings.totalPayable}: ${formatCurrency(h.totalAmountInr)}"
+        ensurePdf { file ->
+            val opened = PdfPrintShareHelper.sharePdfToWhatsApp(
+                context = context,
+                file = file,
+                caption = caption,
+                fallbackChooserTitle = strings.sharePdf,
+                rawPhoneNumber = rawPhone
+            )
+            if (!opened) {
+                scope.launch {
+                    snackbarHostState.showSnackbar(strings.whatsAppFallbackNotice)
+                }
             }
         }
     }
@@ -257,21 +289,22 @@ fun BillDetailScreen(
                             testTag = "bill_detail_whatsapp_btn",
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
-                                val caption = "${strings.brandName} • ${strings.billNumber}: ${h.billNumber}\n" +
-                                    "${strings.farmerNameLabel}: ${h.farmerNameSnapshot}\n" +
-                                    "${strings.dateLabel}: ${formatShortDate(h.billDateMillis)}\n" +
-                                    "${strings.totalPayable}: ${formatCurrency(h.totalAmountInr)}"
-                                ensurePdf { file ->
-                                    val opened = PdfPrintShareHelper.sharePdfToWhatsApp(
-                                        context = context,
-                                        file = file,
-                                        caption = caption,
-                                        fallbackChooserTitle = strings.sharePdf
-                                    )
-                                    if (!opened) {
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar(strings.whatsAppFallbackNotice)
-                                        }
+                                scope.launch {
+                                    val rawMobile = withContext(Dispatchers.IO) {
+                                        viewModel.getFarmerMobile(h.farmerUuid)
+                                    }
+                                    val normalized = PdfPrintShareHelper.normalizeIndianWhatsAppPhone(rawMobile)
+                                    if (normalized != null) {
+                                        whatsAppChoice = current to normalized
+                                    } else {
+                                        snackbarHostState.showSnackbar(
+                                            if (isHindi) {
+                                                "किसान का मान्य मोबाइल नंबर सेव नहीं है। संपर्क चुनने के लिए WhatsApp खुल रहा है।"
+                                            } else {
+                                                "No valid farmer mobile number saved. Opening WhatsApp contact picker."
+                                            }
+                                        )
+                                        sendPdfToWhatsApp(current, rawPhone = null)
                                     }
                                 }
                             }
@@ -472,6 +505,27 @@ fun BillDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showCancelDialog = false }) { Text(strings.cancel) }
+            }
+        )
+    }
+
+    whatsAppChoice?.let { (selectedBill, normalizedPhone) ->
+        WhatsAppShareChoiceDialog(
+            farmerName = selectedBill.header.farmerNameSnapshot,
+            normalizedPhone = normalizedPhone,
+            isHindi = isHindi,
+            onDismiss = { whatsAppChoice = null },
+            onSendDirectText = {
+                whatsAppChoice = null
+                val msg = PdfPrintShareHelper.buildBillWhatsAppMessage(selectedBill, isHindi)
+                val result = PdfPrintShareHelper.openWhatsAppDirectText(context, normalizedPhone, msg)
+                if (result == null) {
+                    scope.launch { snackbarHostState.showSnackbar(strings.whatsAppFallbackNotice) }
+                }
+            },
+            onSendPdf = {
+                whatsAppChoice = null
+                sendPdfToWhatsApp(selectedBill, rawPhone = normalizedPhone)
             }
         )
     }

@@ -49,7 +49,9 @@ data class RemoteMasterData(
     val items: List<RemoteMasterItem> = emptyList(),
     val locationsGodowns: List<RemoteLocationGodown> = emptyList(),
     val geo: List<RemoteGeoRow> = emptyList(),
-    val bankBranches: List<RemoteBankBranch> = emptyList()
+    val bankBranches: List<RemoteBankBranch> = emptyList(),
+    val itemsTabFound: Boolean = true,
+    val itemsRawRows: Int = -1
 )
 
 /**
@@ -270,21 +272,43 @@ class DriveService {
         }
 
         val items = mutableListOf<RemoteMasterItem>()
-        val itemsArr = json.optJSONArray("items") ?: JSONArray()
+        val itemsArr = json.optJSONArray("items")
+            ?: json.optJSONArray("products")
+            ?: json.optJSONArray("stockItems")
+            ?: JSONArray()
         for (i in 0 until itemsArr.length()) {
             val obj = itemsArr.optJSONObject(i) ?: continue
-            val name = obj.optString("name", "").trim()
-            val rate = obj.optDouble("ratePerKg", 0.0)
-            if (name.isBlank() || rate <= 0.0 || rate.isNaN()) continue
+            val name = parseFlexibleString(
+                obj,
+                listOf("name", "itemName", "stockItemName", "productName", "ItemName", "Item Name")
+            )
+            if (name.isBlank()) continue
+            val rate = parseFlexibleDouble(
+                obj,
+                listOf("ratePerKg", "rate", "price", "pricePerKg", "rate_per_kg", "RatePerKg")
+            ).coerceAtLeast(0.0)
+            val isActive = parseFlexibleBoolean(
+                obj,
+                listOf("active", "isActive", "status", "enabled"),
+                default = true
+            )
+            val displayOrder = parseFlexibleInt(
+                obj,
+                listOf("displayOrder", "order", "sortOrder", "srNo"),
+                default = i + 1
+            ).coerceAtLeast(1)
             items.add(
                 RemoteMasterItem(
                     name = name,
                     ratePerKg = rate,
-                    isActive = obj.optBoolean("active", true),
-                    displayOrder = obj.optInt("displayOrder", i + 1).coerceAtLeast(1)
+                    isActive = isActive,
+                    displayOrder = displayOrder
                 )
             )
         }
+        val itemsMeta = json.optJSONObject("itemsMeta")
+        val itemsTabFound = itemsMeta?.optBoolean("tabFound", true) ?: true
+        val itemsRawRows = itemsMeta?.optInt("rawRows", -1) ?: -1
 
         val locGodowns = mutableListOf<RemoteLocationGodown>()
         val locArr = json.optJSONArray("locationsGodowns") ?: JSONArray()
@@ -332,7 +356,9 @@ class DriveService {
             items = items,
             locationsGodowns = locGodowns,
             geo = geoRows,
-            bankBranches = banks
+            bankBranches = banks,
+            itemsTabFound = itemsTabFound,
+            itemsRawRows = itemsRawRows
         )
     }
 
@@ -420,6 +446,73 @@ class DriveService {
         val role = if (roleStr.contains("ADMIN")) UserRole.ADMIN else UserRole.OFFICER
         val isActive = obj.optBoolean("active", false)
         return RemoteAuthUser(mobileNumber = mobile, name = name, role = role, isActive = isActive)
+    }
+
+    private fun parseFlexibleString(obj: JSONObject, keys: List<String>): String {
+        for (key in keys) {
+            if (obj.has(key) && !obj.isNull(key)) {
+                val value = obj.optString(key, "").trim()
+                if (value.isNotEmpty()) return value
+            }
+        }
+        return ""
+    }
+
+    private fun parseFlexibleDouble(obj: JSONObject, keys: List<String>): Double {
+        for (key in keys) {
+            if (!obj.has(key) || obj.isNull(key)) continue
+            val raw = obj.opt(key)
+            when (raw) {
+                is Number -> {
+                    val d = raw.toDouble()
+                    if (!d.isNaN() && !d.isInfinite()) return d
+                }
+                is String -> {
+                    val cleaned = raw
+                        .replace(Regex("₹|Rs\\.?|INR|/kg|per\\s*kg|,|\\s+", RegexOption.IGNORE_CASE), "")
+                        .trim()
+                    val parsed = cleaned.toDoubleOrNull()
+                    if (parsed != null && !parsed.isNaN() && !parsed.isInfinite()) return parsed
+                }
+            }
+        }
+        return 0.0
+    }
+
+    private fun parseFlexibleBoolean(obj: JSONObject, keys: List<String>, default: Boolean): Boolean {
+        for (key in keys) {
+            if (!obj.has(key) || obj.isNull(key)) continue
+            val raw = obj.opt(key)
+            when (raw) {
+                is Boolean -> return raw
+                is Number -> return raw.toInt() != 0
+                is String -> {
+                    val s = raw.trim().uppercase()
+                    if (s.isEmpty()) return default
+                    return when (s) {
+                        "YES", "Y", "TRUE", "ACTIVE", "ENABLED", "ON", "OK", "1", "हाँ", "हां" -> true
+                        "NO", "N", "FALSE", "INACTIVE", "DISABLED", "OFF", "0", "नहीं" -> false
+                        else -> default
+                    }
+                }
+            }
+        }
+        return default
+    }
+
+    private fun parseFlexibleInt(obj: JSONObject, keys: List<String>, default: Int): Int {
+        for (key in keys) {
+            if (!obj.has(key) || obj.isNull(key)) continue
+            val raw = obj.opt(key)
+            when (raw) {
+                is Number -> return raw.toInt()
+                is String -> {
+                    val digits = raw.filter { it.isDigit() }
+                    digits.toIntOrNull()?.let { return it }
+                }
+            }
+        }
+        return default
     }
 
     private fun postJson(url: String, jsonBody: String): JSONObject {

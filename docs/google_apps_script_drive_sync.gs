@@ -221,71 +221,91 @@ function doPost(e) {
 
     if (action === "masters_pull") {
       const masterSs = getOrCreateMasterSpreadsheet(rootFolder);
-      const itemsSheet = masterSs.getSheetByName(TAB_ITEMS);
-      const locSheet = masterSs.getSheetByName(TAB_LOCATIONS_GODOWNS);
-      const geoSheet = masterSs.getSheetByName(TAB_GEO);
-      const bankSheet = masterSs.getSheetByName(TAB_BANKS);
+      const itemsSheet = findSheetFlexible(masterSs, [TAB_ITEMS, "Item", "Products", "Product", "Stock_Items", "StockItems", "Rate_Master", "RateMaster"], ["item", "prod", "rate"]);
+      const locSheet = findSheetFlexible(masterSs, [TAB_LOCATIONS_GODOWNS, "Locations", "Location_Godown", "Godowns"], ["location", "godown"]);
+      const geoSheet = findSheetFlexible(masterSs, [TAB_GEO, "Geography", "Geo", "Villages", "Blocks"], ["geo", "village", "block"]);
+      const bankSheet = findSheetFlexible(masterSs, [TAB_BANKS, "Banks", "Bank", "IFSC"], ["bank", "ifsc"]);
 
       const items = [];
-      const itemRows = itemsSheet.getDataRange().getValues();
-      for (let i = 1; i < itemRows.length; i++) {
-        const name = String(itemRows[i][0] || "").trim();
-        const rate = parseFloat(itemRows[i][1]);
-        if (!name || isNaN(rate) || rate <= 0) continue;
-        const active = String(itemRows[i][2] === undefined ? "YES" : itemRows[i][2]).trim() === ""
-          ? true
-          : isTruthyActive(itemRows[i][2]);
-        const orderVal = parseInt(itemRows[i][3], 10);
-        items.push({
-          name: name,
-          ratePerKg: rate,
-          active: active,
-          displayOrder: isNaN(orderVal) || orderVal <= 0 ? i : orderVal
-        });
+      let itemsRawRows = 0;
+      let itemsSkipped = 0;
+      if (itemsSheet) {
+        const itemRows = itemsSheet.getDataRange().getValues();
+        if (itemRows.length > 1) {
+          itemsRawRows = itemRows.length - 1;
+          const colMap = detectItemColumns(itemRows[0]);
+          for (let i = 1; i < itemRows.length; i++) {
+            const row = itemRows[i];
+            const name = String(row[colMap.name] === undefined || row[colMap.name] === null ? "" : row[colMap.name]).trim();
+            if (!name) {
+              itemsSkipped++;
+              continue;
+            }
+            const parsedRate = parseFlexibleRate(colMap.rate >= 0 ? row[colMap.rate] : "");
+            const rate = isNaN(parsedRate) || parsedRate < 0 ? 0 : parsedRate;
+            const rawActive = colMap.active >= 0 ? row[colMap.active] : "YES";
+            const activeStr = String(rawActive === undefined || rawActive === null ? "YES" : rawActive).trim();
+            const active = activeStr === "" ? true : isTruthyActive(rawActive);
+            const rawOrder = colMap.order >= 0 ? row[colMap.order] : "";
+            const orderVal = parseInt(String(rawOrder || "").replace(/[^0-9]/g, ""), 10);
+            items.push({
+              name: name,
+              ratePerKg: rate,
+              active: active,
+              displayOrder: isNaN(orderVal) || orderVal <= 0 ? i : orderVal
+            });
+          }
+        }
       }
 
       const locationsGodowns = [];
-      const locRows = locSheet.getDataRange().getValues();
-      for (let i = 1; i < locRows.length; i++) {
-        const locationName = String(locRows[i][0] || "").trim();
-        if (!locationName) continue;
-        const godownName = String(locRows[i][1] || "").trim();
-        const active = String(locRows[i][2] === undefined ? "YES" : locRows[i][2]).trim() === ""
-          ? true
-          : isTruthyActive(locRows[i][2]);
-        locationsGodowns.push({
-          locationName: locationName,
-          godownName: godownName,
-          active: active
-        });
+      if (locSheet) {
+        const locRows = locSheet.getDataRange().getValues();
+        for (let i = 1; i < locRows.length; i++) {
+          const locationName = String(locRows[i][0] || "").trim();
+          if (!locationName) continue;
+          const godownName = String(locRows[i][1] || "").trim();
+          const active = String(locRows[i][2] === undefined ? "YES" : locRows[i][2]).trim() === ""
+            ? true
+            : isTruthyActive(locRows[i][2]);
+          locationsGodowns.push({
+            locationName: locationName,
+            godownName: godownName,
+            active: active
+          });
+        }
       }
 
       const geo = [];
-      const geoRows = geoSheet.getDataRange().getValues();
-      for (let i = 1; i < geoRows.length; i++) {
-        const block = String(geoRows[i][0] || "").trim();
-        const cluster = String(geoRows[i][1] || "").trim();
-        const village = String(geoRows[i][2] || "").trim();
-        if (!block) continue;
-        geo.push({
-          block: block,
-          cluster: cluster,
-          village: village
-        });
+      if (geoSheet) {
+        const geoRows = geoSheet.getDataRange().getValues();
+        for (let i = 1; i < geoRows.length; i++) {
+          const block = String(geoRows[i][0] || "").trim();
+          const cluster = String(geoRows[i][1] || "").trim();
+          const village = String(geoRows[i][2] || "").trim();
+          if (!block) continue;
+          geo.push({
+            block: block,
+            cluster: cluster,
+            village: village
+          });
+        }
       }
 
       const bankBranches = [];
-      const bankRows = bankSheet.getDataRange().getValues();
-      for (let i = 1; i < bankRows.length; i++) {
-        const bankName = String(bankRows[i][0] || "").trim();
-        const branchName = String(bankRows[i][1] || "").trim();
-        const ifscCode = String(bankRows[i][2] || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
-        if (!bankName || !branchName || ifscCode.length !== 11) continue;
-        bankBranches.push({
-          bankName: bankName,
-          branchName: branchName,
-          ifscCode: ifscCode
-        });
+      if (bankSheet) {
+        const bankRows = bankSheet.getDataRange().getValues();
+        for (let i = 1; i < bankRows.length; i++) {
+          const bankName = String(bankRows[i][0] || "").trim();
+          const branchName = String(bankRows[i][1] || "").trim();
+          const ifscCode = String(bankRows[i][2] || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+          if (!bankName || !branchName || ifscCode.length !== 11) continue;
+          bankBranches.push({
+            bankName: bankName,
+            branchName: branchName,
+            ifscCode: ifscCode
+          });
+        }
       }
 
       return jsonResponse({
@@ -293,6 +313,13 @@ function doPost(e) {
         sheetName: MASTER_SHEET_FILE_NAME,
         sheetUrl: masterSs.getUrl(),
         items: items,
+        itemsMeta: {
+          tabFound: !!itemsSheet,
+          tabName: itemsSheet ? itemsSheet.getName() : "",
+          rawRows: itemsRawRows,
+          parsedCount: items.length,
+          skippedCount: itemsSkipped
+        },
         locationsGodowns: locationsGodowns,
         geo: geo,
         bankBranches: bankBranches
@@ -316,7 +343,7 @@ function doPost(e) {
             it.active === false ? "NO" : "YES",
             Number(it.displayOrder || idx + 1)
           ];
-        }).filter(function (r) { return r[0] && r[1] > 0; })
+        }).filter(function (r) { return !!r[0] && r[1] >= 0; })
       );
 
       replaceTabRows(
@@ -473,9 +500,64 @@ function normalizeMobile(raw) {
   return digits.length > 10 ? digits.slice(-10) : digits;
 }
 
+function findSheetFlexible(ss, exactCandidates, prefixCandidates) {
+  const sheets = ss.getSheets();
+  const normExact = exactCandidates.map(function (c) { return String(c).trim().toLowerCase(); });
+  for (let i = 0; i < sheets.length; i++) {
+    const n = sheets[i].getName().trim().toLowerCase();
+    if (normExact.indexOf(n) >= 0) return sheets[i];
+  }
+  if (Array.isArray(prefixCandidates)) {
+    for (let i = 0; i < sheets.length; i++) {
+      const n = sheets[i].getName().trim().toLowerCase();
+      for (let p = 0; p < prefixCandidates.length; p++) {
+        if (n.indexOf(prefixCandidates[p]) >= 0) return sheets[i];
+      }
+    }
+  }
+  return null;
+}
+
+function detectItemColumns(headerRow) {
+  const map = { name: -1, rate: -1, active: -1, order: -1 };
+  if (Array.isArray(headerRow)) {
+    for (let c = 0; c < headerRow.length; c++) {
+      const h = String(headerRow[c] || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (!h) continue;
+      if (map.name < 0 && (h === "itemname" || h === "stockitemname" || h === "stockitem" || h === "productname" || h === "product" || h === "item" || h === "name" || h === "commodity" || h === "crop")) {
+        map.name = c;
+      } else if (map.rate < 0 && (h.indexOf("rate") >= 0 || h.indexOf("price") >= 0 || h.indexOf("amount") >= 0 || h.indexOf("mrp") >= 0)) {
+        map.rate = c;
+      } else if (map.active < 0 && (h.indexOf("active") >= 0 || h.indexOf("status") >= 0 || h.indexOf("enabled") >= 0)) {
+        map.active = c;
+      } else if (map.order < 0 && (h.indexOf("order") >= 0 || h.indexOf("sort") >= 0 || h === "srno" || h === "sno" || h === "sr")) {
+        map.order = c;
+      }
+    }
+  }
+  // Safe positional fallback matching standard template: ItemName | RatePerKg | Active | DisplayOrder
+  if (map.name < 0) map.name = 0;
+  if (map.rate < 0) map.rate = 1;
+  if (map.active < 0) map.active = 2;
+  if (map.order < 0) map.order = 3;
+  return map;
+}
+
+function parseFlexibleRate(raw) {
+  if (typeof raw === "number") return isNaN(raw) ? NaN : raw;
+  const cleaned = String(raw === undefined || raw === null ? "" : raw)
+    .replace(/₹|rs\.?|inr|\/kg|per\s*kg|,|\s+/gi, "")
+    .trim();
+  if (!cleaned) return 0;
+  const num = parseFloat(cleaned);
+  return isNaN(num) ? NaN : num;
+}
+
 function isTruthyActive(value) {
+  if (value === true) return true;
+  if (value === false) return false;
   const s = String(value === undefined || value === null ? "" : value).trim().toUpperCase();
-  return s === "YES" || s === "TRUE" || s === "ACTIVE" || s === "1";
+  return s === "YES" || s === "Y" || s === "TRUE" || s === "ACTIVE" || s === "ENABLED" || s === "ON" || s === "OK" || s === "1" || s === "हाँ" || s === "हां";
 }
 
 function sanitizeName(raw) {

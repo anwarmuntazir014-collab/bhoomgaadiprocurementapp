@@ -91,6 +91,9 @@ class HistoryViewModel(private val repository: ProcurementRepository) : ViewMode
     fun observeBillAuditLogs(billUuid: String): Flow<List<AuditLogEntity>> =
         repository.observeAuditLogsForEntity(billUuid)
 
+    suspend fun getFarmerMobile(farmerUuid: String): String =
+        repository.getFarmerByUuid(farmerUuid)?.mobileNumber.orEmpty()
+
     fun cancelBill(
         billUuid: String,
         reason: CancellationReason,

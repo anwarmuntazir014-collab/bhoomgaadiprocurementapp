@@ -43,6 +43,9 @@ import com.example.pdf.PdfPrintShareHelper
 import com.example.ui.components.*
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,12 +65,95 @@ fun CreateBillWizardScreen(
     val matchingFarmers by viewModel.matchingFarmers.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val strings = LocalAppStrings.current
     val isHindi = strings.language == AppLanguage.HINDI
     val snackbarHostState = remember { SnackbarHostState() }
+    var whatsAppChoice by remember {
+        mutableStateOf<Pair<com.example.data.local.entities.BillWithItems, String>?>(null)
+    }
 
     LaunchedEffect(state.errorMessage) {
         state.errorMessage?.let { snackbarHostState.showSnackbar(it) }
+    }
+
+    fun printBillDirectly(saved: com.example.data.local.entities.BillWithItems, copies: Int) {
+        scope.launch {
+            runCatching {
+                val targetFile = withContext(Dispatchers.IO) {
+                    if (copies > 1) {
+                        BillPdfGenerator.generatePrintableMultiCopyPdf(context, saved, copies)
+                    } else {
+                        val existing = File(saved.header.pdfFilePath)
+                        if (saved.header.pdfFilePath.isNotBlank() && existing.exists()) {
+                            existing
+                        } else {
+                            BillPdfGenerator.generateAndSaveBillPdf(context, saved).internalFile
+                        }
+                    }
+                }
+                val jobLabel = if (copies > 1) "${saved.header.billNumber} ($copies Copies)" else saved.header.billNumber
+                PdfPrintShareHelper.printPdf(context, targetFile, jobLabel)
+            }.onFailure { err ->
+                snackbarHostState.showSnackbar(err.message ?: "Print failed.")
+            }
+        }
+    }
+
+    fun sendPdfOnWhatsApp(
+        saved: com.example.data.local.entities.BillWithItems,
+        rawPhone: String?
+    ) {
+        scope.launch {
+            runCatching {
+                val h = saved.header
+                val targetFile = withContext(Dispatchers.IO) {
+                    val existing = File(h.pdfFilePath)
+                    if (h.pdfFilePath.isNotBlank() && existing.exists()) {
+                        existing
+                    } else {
+                        BillPdfGenerator.generateAndSaveBillPdf(context, saved).internalFile
+                    }
+                }
+                val caption = "${strings.brandName} • ${strings.billNumber}: ${h.billNumber}\n" +
+                    "${strings.farmerNameLabel}: ${h.farmerNameSnapshot}\n" +
+                    "${strings.dateLabel}: ${formatShortDate(h.billDateMillis)}\n" +
+                    "${strings.totalPayable}: ${formatCurrency(h.totalAmountInr)}"
+                val opened = PdfPrintShareHelper.sharePdfToWhatsApp(
+                    context = context,
+                    file = targetFile,
+                    caption = caption,
+                    fallbackChooserTitle = strings.sharePdf,
+                    rawPhoneNumber = rawPhone
+                )
+                if (!opened) {
+                    snackbarHostState.showSnackbar(strings.whatsAppFallbackNotice)
+                }
+            }.onFailure { err ->
+                snackbarHostState.showSnackbar(err.message ?: "Share failed.")
+            }
+        }
+    }
+
+    fun shareBillToWhatsApp(saved: com.example.data.local.entities.BillWithItems) {
+        scope.launch {
+            val rawMobile = withContext(Dispatchers.IO) {
+                viewModel.getFarmerMobile(saved.header.farmerUuid)
+            }
+            val normalized = PdfPrintShareHelper.normalizeIndianWhatsAppPhone(rawMobile)
+            if (normalized != null) {
+                whatsAppChoice = saved to normalized
+            } else {
+                snackbarHostState.showSnackbar(
+                    if (isHindi) {
+                        "किसान का मान्य मोबाइल नंबर सेव नहीं है। संपर्क चुनने के लिए WhatsApp खुल रहा है।"
+                    } else {
+                        "No valid farmer mobile number saved. Opening WhatsApp contact picker."
+                    }
+                )
+                sendPdfOnWhatsApp(saved, rawPhone = null)
+            }
+        }
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -130,7 +216,65 @@ fun CreateBillWizardScreen(
         title = topTitle,
         subtitle = topSubtitle,
         onBack = { handleBack() },
-        snackbarHostState = snackbarHostState
+        snackbarHostState = snackbarHostState,
+        bottomBar = {
+            val saved = state.createdBill
+            if (state.step == BillWizardStep.CREATED_SUCCESS && saved != null) {
+                Surface(color = CardWhite, shadowElevation = 8.dp) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FieldActionButton(
+                                text = strings.printReceipt,
+                                icon = Icons.Filled.Print,
+                                color = SecondaryBlue,
+                                testTag = "bill_success_print_direct_btn",
+                                modifier = Modifier.weight(1f),
+                                onClick = { printBillDirectly(saved, copies = 1) }
+                            )
+                            FieldActionButton(
+                                text = strings.shareOnWhatsApp,
+                                icon = Icons.Filled.Chat,
+                                color = Color(0xFF1FAF38),
+                                testTag = "bill_success_whatsapp_btn",
+                                modifier = Modifier.weight(1.25f),
+                                onClick = { shareBillToWhatsApp(saved) }
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FieldActionButton(
+                                text = if (isHindi) "3 कॉपी प्रिंट" else "Print 3 Copies",
+                                icon = Icons.Filled.FilterNone,
+                                color = BhoomgaadiGreen,
+                                testTag = "bill_success_print3_btn",
+                                modifier = Modifier.weight(1.1f),
+                                onClick = { printBillDirectly(saved, copies = 3) }
+                            )
+                            FieldActionButton(
+                                text = strings.viewReceipt,
+                                icon = Icons.Filled.Visibility,
+                                color = SlateTileBg,
+                                contentColor = TextPrimary,
+                                testTag = "bill_success_preview_btn",
+                                modifier = Modifier.weight(1f),
+                                onClick = { onOpenReceiptPreview(saved.header.billUuid) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
     ) { padding ->
         Box(
             modifier = Modifier
@@ -249,39 +393,6 @@ fun CreateBillWizardScreen(
                             BillCreatedSuccessStep(
                                 saved = saved,
                                 isRevision = state.draft.isEditMode,
-                                onPrint3Copies = {
-                                    val pdf = File(saved.header.pdfFilePath)
-                                    if (pdf.exists()) {
-                                        PdfPrintShareHelper.printPdf(
-                                            context,
-                                            pdf,
-                                            "${saved.header.billNumber} (3 Copies)"
-                                        )
-                                    }
-                                },
-                                onReprint = {
-                                    val pdf = File(saved.header.pdfFilePath)
-                                    if (pdf.exists()) {
-                                        PdfPrintShareHelper.printPdf(context, pdf, saved.header.billNumber)
-                                    }
-                                },
-                                onShareWhatsApp = {
-                                    val h = saved.header
-                                    val pdf = File(h.pdfFilePath)
-                                    if (pdf.exists()) {
-                                        val caption = "${strings.brandName} • ${strings.billNumber}: ${h.billNumber}\n" +
-                                            "${strings.farmerNameLabel}: ${h.farmerNameSnapshot}\n" +
-                                            "${strings.dateLabel}: ${formatShortDate(h.billDateMillis)}\n" +
-                                            "${strings.totalPayable}: ${formatCurrency(h.totalAmountInr)}"
-                                        PdfPrintShareHelper.sharePdfToWhatsApp(
-                                            context = context,
-                                            file = pdf,
-                                            caption = caption,
-                                            fallbackChooserTitle = strings.sharePdf
-                                        )
-                                    }
-                                },
-                                onPreviewReceipt = { onOpenReceiptPreview(saved.header.billUuid) },
                                 onBackToHome = onBackToHome
                             )
                         }
@@ -289,6 +400,27 @@ fun CreateBillWizardScreen(
                 }
             }
         }
+    }
+
+    whatsAppChoice?.let { (savedBill, normalizedPhone) ->
+        WhatsAppShareChoiceDialog(
+            farmerName = savedBill.header.farmerNameSnapshot,
+            normalizedPhone = normalizedPhone,
+            isHindi = isHindi,
+            onDismiss = { whatsAppChoice = null },
+            onSendDirectText = {
+                whatsAppChoice = null
+                val msg = PdfPrintShareHelper.buildBillWhatsAppMessage(savedBill, isHindi)
+                val result = PdfPrintShareHelper.openWhatsAppDirectText(context, normalizedPhone, msg)
+                if (result == null) {
+                    scope.launch { snackbarHostState.showSnackbar(strings.whatsAppFallbackNotice) }
+                }
+            },
+            onSendPdf = {
+                whatsAppChoice = null
+                sendPdfOnWhatsApp(savedBill, rawPhone = normalizedPhone)
+            }
+        )
     }
 }
 
@@ -812,9 +944,10 @@ private fun AddItemStep(
     var rateText by remember(editingLine?.id, selectedProduct?.productId) {
         mutableStateOf(
             if (editingLine != null && editingLine.product.productId == selectedProduct?.productId) {
-                String.format(java.util.Locale.US, "%.2f", editingLine.ratePerKg)
+                if (editingLine.ratePerKg > 0.0) String.format(java.util.Locale.US, "%.2f", editingLine.ratePerKg) else ""
             } else {
-                selectedProduct?.let { String.format(java.util.Locale.US, "%.2f", it.ratePerKg) }.orEmpty()
+                selectedProduct?.ratePerKg?.takeIf { it > 0.0 }
+                    ?.let { String.format(java.util.Locale.US, "%.2f", it) }.orEmpty()
             }
         )
     }
@@ -859,7 +992,7 @@ private fun AddItemStep(
             itemLabel = { "${it.stockItemName} (₹${formatQty(it.ratePerKg)}/kg)" },
             onSelected = { prod ->
                 selectedProduct = prod
-                rateText = String.format(java.util.Locale.US, "%.2f", prod.ratePerKg)
+                rateText = if (prod.ratePerKg > 0.0) String.format(java.util.Locale.US, "%.2f", prod.ratePerKg) else ""
             },
             enabled = products.isNotEmpty(),
             testTag = "bill_item_product_dropdown"
@@ -940,9 +1073,15 @@ private fun AddItemStep(
             )
         }
         Text(
-            text = if (isHindi) "दर मास्टर लिस्ट से अपने आप भरी गई है (ज़रूरत हो तो बदलें)" else "Rate auto-filled from Rate Master (editable if needed)",
+            text = if (selectedProduct != null && (selectedProduct?.ratePerKg ?: 0.0) <= 0.0) {
+                if (isHindi) "मास्टर शीट में इस उपज की दर खाली है — कृपया दर (₹/किग्रा) दर्ज करें"
+                else "Rate is not set in Master Sheet — please enter Rate (₹/kg)"
+            } else {
+                if (isHindi) "दर मास्टर लिस्ट से अपने आप भरी गई है (ज़रूरत हो तो बदलें)"
+                else "Rate auto-filled from Rate Master (editable if needed)"
+            },
             style = MaterialTheme.typography.labelSmall,
-            color = TextSecondary,
+            color = if (selectedProduct != null && (selectedProduct?.ratePerKg ?: 0.0) <= 0.0) ProcurementOrange else TextSecondary,
             modifier = Modifier.padding(top = 4.dp)
         )
 
@@ -1531,10 +1670,6 @@ private fun BillSummaryStep(
 private fun BillCreatedSuccessStep(
     saved: com.example.data.local.entities.BillWithItems,
     isRevision: Boolean,
-    onPrint3Copies: () -> Unit,
-    onReprint: () -> Unit,
-    onPreviewReceipt: () -> Unit,
-    onShareWhatsApp: () -> Unit,
     onBackToHome: () -> Unit
 ) {
     val h = saved.header
@@ -1547,12 +1682,12 @@ private fun BillCreatedSuccessStep(
     ) {
         Box(
             modifier = Modifier
-                .size(64.dp)
+                .size(56.dp)
                 .clip(CircleShape)
                 .background(BhoomgaadiGreen),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(36.dp))
+            Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(32.dp))
         }
 
         Text(
@@ -1592,39 +1727,6 @@ private fun BillCreatedSuccessStep(
             }
         }
 
-        FieldActionButton(
-            text = strings.shareOnWhatsApp,
-            icon = Icons.Filled.Chat,
-            color = Color(0xFF1FAF38),
-            testTag = "bill_success_whatsapp_btn",
-            modifier = Modifier.fillMaxWidth(),
-            onClick = onShareWhatsApp
-        )
-        FieldActionButton(
-            text = strings.printReceipt3Copies,
-            icon = Icons.Filled.Print,
-            color = SecondaryBlue,
-            testTag = "bill_success_print3_btn",
-            modifier = Modifier.fillMaxWidth(),
-            onClick = onPrint3Copies
-        )
-        FieldActionButton(
-            text = strings.reprintReceipt,
-            icon = Icons.Filled.Refresh,
-            color = SlateTileBg,
-            contentColor = TextPrimary,
-            testTag = "bill_success_reprint_btn",
-            modifier = Modifier.fillMaxWidth(),
-            onClick = onReprint
-        )
-        FieldActionButton(
-            text = strings.receiptPreview,
-            icon = Icons.Filled.Visibility,
-            color = BhoomgaadiGreen,
-            testTag = "bill_success_preview_btn",
-            modifier = Modifier.fillMaxWidth(),
-            onClick = onPreviewReceipt
-        )
         FieldActionButton(
             text = strings.backToHome,
             icon = Icons.Filled.Home,

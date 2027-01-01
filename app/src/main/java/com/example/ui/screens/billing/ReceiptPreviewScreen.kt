@@ -16,8 +16,10 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -35,14 +37,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.domain.model.AppLanguage
 import com.example.domain.model.BillStatus
 import com.example.pdf.BhoomgaadiCompanyInfo
+import com.example.pdf.BillPdfGenerator
 import com.example.pdf.PdfPrintShareHelper
 import com.example.ui.components.*
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.screens.history.HistoryViewModel
 import com.example.ui.theme.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -61,6 +67,10 @@ fun ReceiptPreviewScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val strings = LocalAppStrings.current
+    val isHindi = strings.language == AppLanguage.HINDI
+    var whatsAppChoice by remember {
+        mutableStateOf<Pair<com.example.data.local.entities.BillWithItems, String>?>(null)
+    }
 
     fun ensurePdf(action: (File) -> Unit) {
         val current = bill ?: return
@@ -74,6 +84,47 @@ fun ReceiptPreviewScreen(
                     onFailure = { err -> scope.launch { snackbarHostState.showSnackbar(err.message ?: "PDF error") } }
                 )
             }
+        }
+    }
+
+    fun sendPdfToWhatsApp(
+        current: com.example.data.local.entities.BillWithItems,
+        rawPhone: String?
+    ) {
+        val h = current.header
+        val caption = "${strings.brandName} • ${strings.billNumber}: ${h.billNumber}\n" +
+            "${strings.farmerNameLabel}: ${h.farmerNameSnapshot}\n" +
+            "${strings.dateLabel}: ${formatShortDate(h.billDateMillis)}\n" +
+            "${strings.totalPayable}: ${formatCurrency(h.totalAmountInr)}"
+        historyViewModel.regeneratePdf(billUuid) { res ->
+            res.fold(
+                onSuccess = { path ->
+                    val opened = PdfPrintShareHelper.sharePdfToWhatsApp(
+                        context = context,
+                        file = File(path),
+                        caption = caption,
+                        fallbackChooserTitle = strings.sharePdf,
+                        rawPhoneNumber = rawPhone
+                    )
+                    if (!opened) {
+                        scope.launch { snackbarHostState.showSnackbar(strings.whatsAppFallbackNotice) }
+                    }
+                },
+                onFailure = {
+                    ensurePdf { file ->
+                        val opened = PdfPrintShareHelper.sharePdfToWhatsApp(
+                            context = context,
+                            file = file,
+                            caption = caption,
+                            fallbackChooserTitle = strings.sharePdf,
+                            rawPhoneNumber = rawPhone
+                        )
+                        if (!opened) {
+                            scope.launch { snackbarHostState.showSnackbar(strings.whatsAppFallbackNotice) }
+                        }
+                    }
+                }
+            )
         }
     }
 
@@ -91,34 +142,6 @@ fun ReceiptPreviewScreen(
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FieldActionButton(
-                        text = strings.shareOnWhatsApp,
-                        icon = Icons.Filled.Chat,
-                        color = WhatsAppGreen,
-                        testTag = "receipt_preview_whatsapp_btn",
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            val current = bill ?: return@FieldActionButton
-                            val h = current.header
-                            val caption = "${strings.brandName} • ${strings.billNumber}: ${h.billNumber}\n" +
-                                "${strings.farmerNameLabel}: ${h.farmerNameSnapshot}\n" +
-                                "${strings.dateLabel}: ${formatShortDate(h.billDateMillis)}\n" +
-                                "${strings.totalPayable}: ${formatCurrency(h.totalAmountInr)}"
-                            ensurePdf { file ->
-                                val opened = PdfPrintShareHelper.sharePdfToWhatsApp(
-                                    context = context,
-                                    file = file,
-                                    caption = caption,
-                                    fallbackChooserTitle = strings.sharePdf
-                                )
-                                if (!opened) {
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar(strings.whatsAppFallbackNotice)
-                                    }
-                                }
-                            }
-                        }
-                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -131,7 +154,7 @@ fun ReceiptPreviewScreen(
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 val num = bill?.header?.billNumber ?: "Receipt"
-                                // Always regenerate to ensure old A4 PDFs become 72mm thermal PDFs before printing
+                                // Always regenerate to ensure latest 72mm thermal layout before printing
                                 historyViewModel.regeneratePdf(billUuid) { res ->
                                     res.fold(
                                         onSuccess = { path -> PdfPrintShareHelper.printPdf(context, File(path), num) },
@@ -140,6 +163,39 @@ fun ReceiptPreviewScreen(
                                 }
                             }
                         )
+                        FieldActionButton(
+                            text = strings.shareOnWhatsApp,
+                            icon = Icons.Filled.Chat,
+                            color = WhatsAppGreen,
+                            testTag = "receipt_preview_whatsapp_btn",
+                            modifier = Modifier.weight(1.25f),
+                            onClick = {
+                                val current = bill ?: return@FieldActionButton
+                                scope.launch {
+                                    val rawMobile = withContext(Dispatchers.IO) {
+                                        historyViewModel.getFarmerMobile(current.header.farmerUuid)
+                                    }
+                                    val normalized = PdfPrintShareHelper.normalizeIndianWhatsAppPhone(rawMobile)
+                                    if (normalized != null) {
+                                        whatsAppChoice = current to normalized
+                                    } else {
+                                        snackbarHostState.showSnackbar(
+                                            if (isHindi) {
+                                                "किसान का मान्य मोबाइल नंबर सेव नहीं है। संपर्क चुनने के लिए WhatsApp खुल रहा है।"
+                                            } else {
+                                                "No valid farmer mobile number saved. Opening WhatsApp contact picker."
+                                            }
+                                        )
+                                        sendPdfToWhatsApp(current, rawPhone = null)
+                                    }
+                                }
+                            }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         FieldActionButton(
                             text = strings.sharePdf,
                             icon = Icons.Filled.Share,
@@ -334,15 +390,22 @@ fun ReceiptPreviewScreen(
                         ThermalMetaLine(
                             "Membership",
                             when {
-                                h.membershipEnrolled && h.membershipPaymentMode.equals("CASH", ignoreCase = true) ->
-                                    "Member without registration (Paid in Cash)"
                                 h.membershipEnrolled -> "Member without registration"
                                 h.farmerMemberCodeSnapshot.isNotBlank() ->
-                                    "${h.farmerMembershipSnapshot.labelFor(strings.language)} (${h.farmerMemberCodeSnapshot})"
-                                else -> h.farmerMembershipSnapshot.labelFor(strings.language)
+                                    "${h.farmerMembershipSnapshot.label} (${h.farmerMemberCodeSnapshot})"
+                                else -> h.farmerMembershipSnapshot.label
                             },
                             boldValue = h.membershipEnrolled
                         )
+                        if (h.membershipEnrolled) {
+                            val isCashMode = h.membershipPaymentMode.equals("CASH", ignoreCase = true) || h.membershipAmountInr <= 0.0
+                            val shareInfo = when {
+                                isCashMode -> "Paid in Cash (not deducted)"
+                                h.membershipAmountInr == 1100.0 -> "Rs.1100 (110 shares x Rs.10)"
+                                else -> "Rs.${String.format(Locale.US, "%.0f", h.membershipAmountInr)} (Deducted)"
+                            }
+                            ThermalMetaLine("Share Fee", shareInfo)
+                        }
                         if (h.accountNumberSnapshot.isNotBlank()) {
                             ThermalMetaLine(
                                 "Bank/A/C",
@@ -351,9 +414,9 @@ fun ReceiptPreviewScreen(
                         }
 
                         ThermalDashedDivider()
-                        ThermalMetaLine("Location", h.locationNameSnapshot)
-                        ThermalMetaLine("Temp Godown", h.godownNameSnapshot)
-                        ThermalMetaLine("Perm Godown", "_________________")
+                        ThermalMetaLine("Location", h.locationNameSnapshot.ifBlank { "-" })
+                        ThermalMetaLine("Temp Godown", h.godownNameSnapshot.ifBlank { "-" })
+                        ThermalMetaBlankLine("Perm Godown")
 
                         Spacer(Modifier.height(4.dp))
                         HorizontalDivider(thickness = 1.dp, color = Color.Black)
@@ -445,6 +508,33 @@ fun ReceiptPreviewScreen(
                             )
                         }
                         HorizontalDivider(thickness = 1.5.dp, color = Color.Black)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "In Words: ${BillPdfGenerator.amountInWords(h.totalAmountInr)}",
+                            fontSize = 8.8.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.Black,
+                            lineHeight = 11.5.sp,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (h.revisionNumber > 0) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "Revised (Rev ${h.revisionNumber}) by ${h.lastEditedBy} - ${h.lastEditReason}",
+                                fontSize = 8.4.sp,
+                                color = Color.Black,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (h.remarks.isNotBlank()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "Remarks: ${h.remarks}",
+                                fontSize = 8.4.sp,
+                                color = Color.Black,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
 
                         ThermalDashedDivider(verticalPadding = 6.dp)
                         // 2x2 Signatures matching 72mm thermal PDF layout
@@ -491,19 +581,59 @@ fun ReceiptPreviewScreen(
             }
         }
     }
+
+    whatsAppChoice?.let { (selectedBill, normalizedPhone) ->
+        WhatsAppShareChoiceDialog(
+            farmerName = selectedBill.header.farmerNameSnapshot,
+            normalizedPhone = normalizedPhone,
+            isHindi = isHindi,
+            onDismiss = { whatsAppChoice = null },
+            onSendDirectText = {
+                whatsAppChoice = null
+                val msg = PdfPrintShareHelper.buildBillWhatsAppMessage(selectedBill, isHindi)
+                val result = PdfPrintShareHelper.openWhatsAppDirectText(context, normalizedPhone, msg)
+                if (result == null) {
+                    scope.launch { snackbarHostState.showSnackbar(strings.whatsAppFallbackNotice) }
+                }
+            },
+            onSendPdf = {
+                whatsAppChoice = null
+                sendPdfToWhatsApp(selectedBill, rawPhone = normalizedPhone)
+            }
+        )
+    }
 }
 
 @Composable
 private fun ThermalMetaLine(label: String, value: String, boldValue: Boolean = false) {
     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
-        Text(label, fontSize = 9.5.sp, color = Color.Black, modifier = Modifier.width(78.dp))
+        Text(label, fontSize = 9.2.sp, color = Color.Black, modifier = Modifier.width(72.dp))
+        Text(":", fontSize = 9.2.sp, color = Color.Black, modifier = Modifier.width(8.dp))
         Text(
-            ": $value",
-            fontSize = 9.5.sp,
+            value,
+            fontSize = 9.4.sp,
             color = Color.Black,
             fontWeight = if (boldValue) FontWeight.Bold else FontWeight.Normal,
             lineHeight = 12.sp,
             modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun ThermalMetaBlankLine(label: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        Text(label, fontSize = 9.2.sp, color = Color.Black, modifier = Modifier.width(72.dp))
+        Text(":", fontSize = 9.2.sp, color = Color.Black, modifier = Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(bottom = 2.dp)
+                .height(1.dp)
+                .background(Color.Black)
         )
     }
 }
