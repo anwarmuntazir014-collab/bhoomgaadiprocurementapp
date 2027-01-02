@@ -733,9 +733,23 @@ class ProcurementRepository(
                 val billMillis = draft.procurementDateMillis
                 val year = prefs.procurementYear
                 val device = prefs.deviceCode
-                val maxDbSeq = db.billDao().getMaxSequenceForYear(year, device)
-                val prefSeq = prefs.getLastBillSequence(year)
-                val nextSeq = maxOf(maxDbSeq, prefSeq) + 1
+                val seriesStart = prefs.billSeriesStart
+                val seriesEnd = prefs.billSeriesEnd
+                val queryEnd = if (seriesEnd > 0) seriesEnd else Int.MAX_VALUE
+                val maxDbSeq = db.billDao().getMaxSequenceInRange(year, device, seriesStart, queryEnd)
+                val rawPrefSeq = prefs.getLastBillSequence(year)
+                val usablePrefSeq = if (rawPrefSeq < seriesStart - 1 || (seriesEnd > 0 && rawPrefSeq > seriesEnd)) {
+                    seriesStart - 1
+                } else {
+                    rawPrefSeq
+                }
+                val baseSeq = maxOf(maxDbSeq, usablePrefSeq, seriesStart - 1)
+                val nextSeq = baseSeq + 1
+                if (seriesEnd > 0 && nextSeq > seriesEnd) {
+                    throw IllegalStateException(
+                        "Assigned bill series ($seriesStart–$seriesEnd) is exhausted for $device ($year). Ask Admin to assign a new Bill Series in Settings."
+                    )
+                }
                 val billNumber = prefs.formatBillNumber(device, year, nextSeq)
                 val billUuid = UUID.randomUUID().toString()
                 val dateIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(billMillis))
@@ -1008,6 +1022,21 @@ class ProcurementRepository(
             )
             pdfResult.internalFile.absolutePath
         }
+    }
+
+    suspend fun syncBillSequenceToRange(
+        year: Int,
+        deviceCode: String,
+        seriesStart: Int,
+        seriesEnd: Int
+    ): Int = withContext(Dispatchers.IO) {
+        val cleanStart = seriesStart.coerceAtLeast(1)
+        val cleanEnd = seriesEnd.coerceAtLeast(0)
+        val queryEnd = if (cleanEnd > 0) cleanEnd else Int.MAX_VALUE
+        val maxInRange = db.billDao().getMaxSequenceInRange(year, deviceCode.trim().uppercase(), cleanStart, queryEnd)
+        val newLast = maxOf(maxInRange, cleanStart - 1)
+        prefs.setLastBillSequence(year, newLast)
+        newLast + 1
     }
 
     // ==================== DASHBOARD ====================

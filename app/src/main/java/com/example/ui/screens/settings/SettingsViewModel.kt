@@ -85,6 +85,8 @@ class SettingsViewModel(private val repository: ProcurementRepository) : ViewMod
     fun saveCenterSettings(
         deviceCode: String,
         procurementYear: Int,
+        billSeriesStart: Int,
+        billSeriesEnd: Int,
         authorizedSignatory: String,
         qualityManager: String,
         membershipFeeInr: Double,
@@ -92,10 +94,21 @@ class SettingsViewModel(private val repository: ProcurementRepository) : ViewMod
         driveSyncSecret: String,
         driveFolderId: String,
         autoQueueDrive: Boolean,
-        periodicSyncEnabled: Boolean = prefs.periodicDriveSyncEnabled
+        periodicSyncEnabled: Boolean = prefs.periodicDriveSyncEnabled,
+        onSequenceAligned: () -> Unit = {}
     ) {
-        prefs.deviceCode = deviceCode
+        val cleanDevice = deviceCode.trim().uppercase().ifBlank { "DNT-KTK" }
+        val cleanStart = billSeriesStart.coerceAtLeast(1)
+        val cleanEnd = billSeriesEnd.coerceAtLeast(0)
+        val numberingChanged = prefs.deviceCode != cleanDevice ||
+            prefs.procurementYear != procurementYear ||
+            prefs.billSeriesStart != cleanStart ||
+            prefs.billSeriesEnd != cleanEnd
+
+        prefs.deviceCode = cleanDevice
         prefs.procurementYear = procurementYear
+        prefs.billSeriesStart = cleanStart
+        prefs.billSeriesEnd = cleanEnd
         prefs.authorizedSignatory = authorizedSignatory
         prefs.qualityManager = qualityManager
         prefs.membershipFeeInr = membershipFeeInr
@@ -104,6 +117,15 @@ class SettingsViewModel(private val repository: ProcurementRepository) : ViewMod
         prefs.driveRootFolderId = driveFolderId
         prefs.autoQueueDriveUpload = autoQueueDrive
         prefs.periodicDriveSyncEnabled = periodicSyncEnabled
+
+        if (numberingChanged) {
+            viewModelScope.launch {
+                repository.syncBillSequenceToRange(procurementYear, cleanDevice, cleanStart, cleanEnd)
+                onSequenceAligned()
+            }
+        } else {
+            onSequenceAligned()
+        }
     }
 
     fun addOrUpdateProduct(

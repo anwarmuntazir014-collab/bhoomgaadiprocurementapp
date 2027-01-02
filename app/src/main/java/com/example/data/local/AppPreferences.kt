@@ -99,16 +99,50 @@ class AppPreferences(context: Context) {
         get() = prefs.getString("last_master_sync_summary", "") ?: ""
         set(value) = prefs.edit().putString("last_master_sync_summary", value).apply()
 
+    var billSeriesStart: Int
+        get() = prefs.getInt("bill_series_start", 1).coerceAtLeast(1)
+        set(value) = prefs.edit().putInt("bill_series_start", value.coerceAtLeast(1)).apply()
+
+    /**
+     * Optional inclusive upper limit for the assigned bill series (0 = unlimited).
+     */
+    var billSeriesEnd: Int
+        get() = prefs.getInt("bill_series_end", 0).coerceAtLeast(0)
+        set(value) = prefs.edit().putInt("bill_series_end", value.coerceAtLeast(0)).apply()
+
     fun getLastBillSequence(year: Int = procurementYear): Int =
         prefs.getInt("last_seq_$year", 0)
 
     fun setLastBillSequence(year: Int, sequence: Int) {
-        prefs.edit().putInt("last_seq_$year", sequence).apply()
+        prefs.edit().putInt("last_seq_$year", sequence.coerceAtLeast(0)).apply()
+    }
+
+    fun nextSequencePreview(year: Int = procurementYear): Int {
+        val start = billSeriesStart
+        val end = billSeriesEnd
+        val storedLast = getLastBillSequence(year)
+        val effectiveLast = if (storedLast < start - 1 || (end > 0 && storedLast > end)) {
+            start - 1
+        } else {
+            storedLast
+        }
+        return effectiveLast + 1
+    }
+
+    fun isBillSeriesExhausted(year: Int = procurementYear): Boolean {
+        val end = billSeriesEnd
+        return end > 0 && nextSequencePreview(year) > end
+    }
+
+    fun remainingBillsInSeries(year: Int = procurementYear): Int? {
+        val end = billSeriesEnd
+        if (end <= 0) return null
+        return (end - nextSequencePreview(year) + 1).coerceAtLeast(0)
     }
 
     fun formatBillNumber(device: String, year: Int, seq: Int): String =
         "${device.uppercase()}-$year-${seq.toString().padStart(5, '0')}"
 
     fun nextBillNumberPreview(): String =
-        formatBillNumber(deviceCode, procurementYear, getLastBillSequence(procurementYear) + 1)
+        formatBillNumber(deviceCode, procurementYear, nextSequencePreview(procurementYear))
 }

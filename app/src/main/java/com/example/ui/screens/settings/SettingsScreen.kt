@@ -163,6 +163,9 @@ private fun GeneralSettingsTab(
     val scope = rememberCoroutineScope()
     var deviceCode by remember { mutableStateOf(prefs.deviceCode) }
     var seasonYear by remember { mutableStateOf(prefs.procurementYear.toString()) }
+    var billSeriesStart by remember { mutableStateOf(prefs.billSeriesStart.toString()) }
+    var billSeriesEnd by remember { mutableStateOf(if (prefs.billSeriesEnd > 0) prefs.billSeriesEnd.toString() else "") }
+    var previewRefreshTick by remember { mutableIntStateOf(0) }
     var signatory by remember { mutableStateOf(prefs.authorizedSignatory) }
     var qualityManager by remember { mutableStateOf(prefs.qualityManager) }
     var membershipFee by remember { mutableStateOf(prefs.membershipFeeInr.toInt().toString()) }
@@ -173,6 +176,7 @@ private fun GeneralSettingsTab(
     var periodicSync by remember { mutableStateOf(prefs.periodicDriveSyncEnabled) }
     var testingDrive by remember { mutableStateOf(false) }
     var testStatusMessage by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    val isHindi = language == AppLanguage.HINDI
 
     // Language Selection Card
     SectionCard(title = strings.appLanguageSection) {
@@ -200,8 +204,9 @@ private fun GeneralSettingsTab(
 
     // Offline PDF Storage Card
     SectionCard(title = strings.offlinePdfStorage) {
+        val nextPdfPreview = remember(previewRefreshTick) { prefs.nextBillNumberPreview() }
         InfoRow(strings.pdfLocationLabel, BillPdfGenerator.PUBLIC_FOLDER_DISPLAY, boldValue = true)
-        InfoRow(strings.pdfFormatLabel, "<BillNo>.pdf (${prefs.nextBillNumberPreview()}.pdf)", monoValue = true)
+        InfoRow(strings.pdfFormatLabel, "<BillNo>.pdf ($nextPdfPreview.pdf)", monoValue = true)
     }
 
     // Google Sheet Dropdown Lists Sync Card (available to both Officers & Admins)
@@ -227,8 +232,100 @@ private fun GeneralSettingsTab(
             label = { Text(strings.deviceCodeLabel) },
             singleLine = true,
             shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_device_code_input")
         )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedTextField(
+                value = billSeriesStart,
+                onValueChange = { if (isAdmin) billSeriesStart = it.filter { c -> c.isDigit() }.take(5) },
+                readOnly = !isAdmin,
+                label = { Text(if (isHindi) "बिल सीरीज़ शुरू *" else "Bill Series Start *") },
+                placeholder = { Text("350") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("settings_bill_series_start_input")
+            )
+            OutlinedTextField(
+                value = billSeriesEnd,
+                onValueChange = { if (isAdmin) billSeriesEnd = it.filter { c -> c.isDigit() }.take(5) },
+                readOnly = !isAdmin,
+                label = { Text(if (isHindi) "अंतिम नंबर (वैकल्पिक)" else "Bill Series End (Opt.)") },
+                placeholder = { Text("400") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("settings_bill_series_end_input")
+            )
+        }
+        val previewDevice = deviceCode.trim().uppercase().ifBlank { "DNT-KTK" }
+        val previewYear = seasonYear.toIntOrNull() ?: prefs.procurementYear
+        val parsedStart = billSeriesStart.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val parsedEnd = billSeriesEnd.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        val hasRangeError = billSeriesEnd.isNotBlank() && parsedEnd < parsedStart
+        val previewNextSeq = remember(previewRefreshTick, previewDevice, previewYear, parsedStart, parsedEnd) {
+            val savedMatches = previewDevice == prefs.deviceCode &&
+                previewYear == prefs.procurementYear &&
+                parsedStart == prefs.billSeriesStart &&
+                parsedEnd == prefs.billSeriesEnd
+            if (savedMatches) prefs.nextSequencePreview(previewYear) else parsedStart
+        }
+        val isSeriesExhausted = parsedEnd > 0 && previewNextSeq > parsedEnd
+        val remainingCount = if (parsedEnd > 0) (parsedEnd - previewNextSeq + 1).coerceAtLeast(0) else null
+        Spacer(Modifier.height(6.dp))
+        Surface(
+            color = when {
+                hasRangeError || isSeriesExhausted -> DangerLightRed
+                remainingCount != null && remainingCount <= 5 -> ProcurementLightOrange
+                else -> BhoomgaadiMintTint
+            },
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                Text(
+                    text = if (hasRangeError) {
+                        if (isHindi) "अंतिम नंबर, शुरुआती नंबर से छोटा नहीं हो सकता।"
+                        else "Series End must be greater than or equal to Series Start."
+                    } else if (isSeriesExhausted) {
+                        if (isHindi) "यह बिल सीरीज़ ($parsedStart–$parsedEnd) समाप्त हो गई है। नई सीरीज़ सेट करें।"
+                        else "Assigned series ($parsedStart–$parsedEnd) is exhausted. Set a new Bill Series."
+                    } else {
+                        val nextFmt = prefs.formatBillNumber(previewDevice, previewYear, previewNextSeq)
+                        if (isHindi) "अगला बिल नंबर: $nextFmt" else "Next Bill No.: $nextFmt"
+                    },
+                    fontFamily = if (hasRangeError || isSeriesExhausted) null else JetBrainsMono,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = when {
+                        hasRangeError || isSeriesExhausted -> DangerRed
+                        remainingCount != null && remainingCount <= 5 -> ProcurementOrange
+                        else -> BhoomgaadiDarkGreen
+                    }
+                )
+                if (!hasRangeError) {
+                    val rangeInfo = if (remainingCount != null) {
+                        if (isHindi) "अधिकृत सीरीज़: $parsedStart–$parsedEnd • शेष बिल: $remainingCount"
+                        else "Assigned Series: $parsedStart–$parsedEnd • Remaining: $remainingCount bills"
+                    } else {
+                        if (isHindi) "शुरुआती नंबर: $parsedStart • कोई ऊपरी सीमा नहीं (असीमित)"
+                        else "Starts from: $parsedStart • No upper limit"
+                    }
+                    Text(
+                        text = rangeInfo,
+                        fontSize = 11.sp,
+                        color = TextSecondary
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedTextField(
@@ -457,9 +554,27 @@ private fun GeneralSettingsTab(
                             return@FieldActionButton
                         }
                     }
+                    val parsedSeriesStart = billSeriesStart.toIntOrNull() ?: 1
+                    if (parsedSeriesStart < 1) {
+                        onMessage(
+                            if (isHindi) "बिल सीरीज़ शुरुआती नंबर 1 या अधिक होना चाहिए।"
+                            else "Bill Series Start must be at least 1."
+                        )
+                        return@FieldActionButton
+                    }
+                    val parsedSeriesEnd = if (billSeriesEnd.isBlank()) 0 else (billSeriesEnd.toIntOrNull() ?: -1)
+                    if (billSeriesEnd.isNotBlank() && parsedSeriesEnd < parsedSeriesStart) {
+                        onMessage(
+                            if (isHindi) "बिल सीरीज़ का अंतिम नंबर, शुरुआती नंबर से बड़ा या बराबर होना चाहिए।"
+                            else "Bill Series End must be greater than or equal to Bill Series Start."
+                        )
+                        return@FieldActionButton
+                    }
                     viewModel.saveCenterSettings(
                         deviceCode = deviceCode.ifBlank { "DNT-KTK" },
                         procurementYear = seasonYear.toIntOrNull() ?: 2026,
+                        billSeriesStart = parsedSeriesStart,
+                        billSeriesEnd = parsedSeriesEnd,
                         authorizedSignatory = signatory.ifBlank { strings.authorizedSignatory },
                         qualityManager = qualityManager.ifBlank { strings.qualityManager },
                         membershipFeeInr = membershipFee.toDoubleOrNull() ?: 1100.0,
@@ -467,7 +582,8 @@ private fun GeneralSettingsTab(
                         driveSyncSecret = driveSyncSecret,
                         driveFolderId = driveFolderId,
                         autoQueueDrive = autoDrive,
-                        periodicSyncEnabled = periodicSync
+                        periodicSyncEnabled = periodicSync,
+                        onSequenceAligned = { previewRefreshTick++ }
                     )
                     PeriodicDriveSyncWorker.schedule(context)
                     onMessage(strings.settingsSaved)

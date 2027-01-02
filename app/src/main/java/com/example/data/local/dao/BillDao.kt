@@ -39,6 +39,22 @@ interface BillDao {
     @Query("SELECT COALESCE(MAX(sequenceNumber), 0) FROM BillHeaders WHERE procurementYear = :year AND deviceCode = :deviceCode")
     suspend fun getMaxSequenceForYear(year: Int, deviceCode: String): Int
 
+    @Query(
+        """
+        SELECT COALESCE(MAX(sequenceNumber), 0)
+        FROM BillHeaders
+        WHERE procurementYear = :year
+          AND deviceCode = :deviceCode
+          AND sequenceNumber BETWEEN :startSeq AND :endSeq
+        """
+    )
+    suspend fun getMaxSequenceInRange(
+        year: Int,
+        deviceCode: String,
+        startSeq: Int,
+        endSeq: Int
+    ): Int
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertHeader(header: BillHeaderEntity)
 
